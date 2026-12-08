@@ -23,6 +23,16 @@ def test_manifest_loads_sdk_entrypoint() -> None:
     assert all((ROOT / panel["entry"]).is_file() for panel in panels.values())
 
 
+def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_metadata() -> None:
+    plugin = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))["plugin"]
+    entries = {entry["id"] for entry in plugin["entries"]}
+    assert entries == {
+        "companion_control", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
+        "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
+    }
+    assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
+
+
 def test_review_permissions_and_defaults() -> None:
     manifest = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))
     defaults = tomllib.loads((ROOT / "config.example.toml").read_text(encoding="utf-8"))

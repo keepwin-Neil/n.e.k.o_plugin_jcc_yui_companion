@@ -4,7 +4,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.9.36"
+version = "0.9.37"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"
@@ -34,6 +34,32 @@ title = { "$i18n" = "tactics.title", default = "Tactics board" }
 entry = "ui/tactics.tsx"
 context = "tactics_state"
 permissions = ["state:read", "action:call"]
+
+# N.E.K.O. 0.9.1 falls back to the manifest when it cannot read newer package metadata.
+# Keep panel action IDs available without duplicating their Python schemas.
+[[plugin.entries]]
+id = "companion_control"
+
+[[plugin.entries]]
+id = "set_launch_invitation"
+
+[[plugin.entries]]
+id = "set_companion_persona"
+
+[[plugin.entries]]
+id = "answer_launch_invitation"
+
+[[plugin.entries]]
+id = "tactics_lineups"
+
+[[plugin.entries]]
+id = "tactics_equipment"
+
+[[plugin.entries]]
+id = "tactics_reaction"
+
+[[plugin.entries]]
+id = "tactics_ask_reaction"
 
 [plugin_runtime]
 enabled = true
