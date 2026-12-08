@@ -1,0 +1,6 @@
+[companion]
+role_name = "YUI"
+persona = "original"
+invite_on_launch = true
+watch_interval_seconds = 90
+game_executable = ""

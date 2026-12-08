@@ -1,0 +1,41 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "N.E.K.O: check jcc_yui_companion",
+      "type": "shell",
+      "command": "uv run neko-plugin check \"${workspaceFolder}\"",
+      "options": {
+        "cwd": "${env:NEKO_REPO_ROOT}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "N.E.K.O: sync jcc_yui_companion",
+      "type": "shell",
+      "command": "uv run neko-plugin sync \"${workspaceFolder}\" --clean",
+      "options": {
+        "cwd": "${env:NEKO_REPO_ROOT}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "N.E.K.O: check -r jcc_yui_companion",
+      "type": "shell",
+      "command": "uv run neko-plugin check -r \"${workspaceFolder}\"",
+      "options": {
+        "cwd": "${env:NEKO_REPO_ROOT}"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "N.E.K.O: build jcc_yui_companion",
+      "type": "shell",
+      "command": "uv run neko-plugin build \"${workspaceFolder}\"",
+      "options": {
+        "cwd": "${env:NEKO_REPO_ROOT}"
+      },
+      "problemMatcher": []
+    }
+  ]
+}

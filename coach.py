@@ -1,0 +1,344 @@
+"""Answer coaching and augment questions using the current match."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import TYPE_CHECKING
+
+from .augment_pool import ANSWER_GUIDE as AUGMENT_POOL_GUIDE
+from .augment_pool import TIERS as AUGMENT_TIERS
+from .augment_pool import previous_offer_round, reports_from_observations
+from .augment_pool import report as augment_pool_report
+from .augments import ANSWER_GUIDE as AUGMENT_GUIDE
+from .augments import clean_options, selection_rules
+from .chase import chase_count_advice
+from .equipment import ANSWER_GUIDE as EQUIPMENT_GUIDE
+from .equipment import clean_request as clean_equipment_request
+from .knowledge import canonical_name, clean, reference_records
+from .match_input import ANSWER_GUIDE as COACH_GUIDE
+from .match_input import FOCUSES, clean_round, clean_snapshot
+from .match_state import MatchContext
+from .personas import PERSONAS
+from .screen_context import (
+    SCREEN_ANSWER_GUIDE,
+    clarification_rules,
+    clean_screen_context,
+    is_current_observation,
+    screen_facts,
+)
+from .shop import completing_offers, price_offers
+from .turn_advice import confirm_number, turn_advice
+
+if TYPE_CHECKING:
+    from .companion import CompanionSession
+    from .reference_queries import ReferenceQueries
+
+class MatchCoach:
+    def __init__(self, session: CompanionSession, references: ReferenceQueries, logger):
+        self.session = session
+        self.references = references
+        self.logger = logger
+
+    async def coach(self, *, focus: str = "auto", snapshot: dict | None = None, source: str = "player",
+                    observation_id: str = "", equipment: dict | None = None, screen_context: dict | None = None, **_):
+        session = self.session
+        if focus not in FOCUSES or source not in ("player", "screen", "example"):
+            return {"status": "invalid_input", "message": "请选择一个对局问题，并说明信息来自玩家还是截图。"}
+
+        persona = PERSONAS[session.persona_id]
+        reply_guide = session.reply_guide(live=True, persona=persona)
+        snapshot = clean_snapshot(snapshot)
+        screen = clean_screen_context(screen_context) if source == "screen" else None
+        now = time.monotonic()
+        example = source == "example"
+        purchase_status = ""
+        star_question = ""
+        equipment_question = ""
+        preserve_board = False
+        equipment_request = clean_equipment_request(equipment) if focus == "equipment" else {}
+        with session.lock:
+            match = MatchContext() if example else session.match
+            remembered, observations = match.view(now)
+            observed_at = now
+            remember_topic = source == "player"
+            if screen is not None:
+                session.expire_watch(now)
+                observation = session.screen_observation
+                if not is_current_observation(observation, observation_id, now):
+                    return {"status": "expired", "message": "这张图已经过期，或者这次没有拿到可用的游戏画面。"}
+                if rules := clarification_rules(screen, focus, requested=observation.requested):
+                    if observation.requested:
+                        self.logger.info("金铲铲看图等待玩家确认棋子归属")
+                    return {
+                        "status": "view_required", "screen": screen, "rules": rules,
+                        "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+                    }
+                session.screen_observation = None
+                if screen["view"] == "opponent_board":
+                    if observation.requested:
+                        self.logger.info("金铲铲看图已核对为对手棋盘")
+                    return {
+                        "status": "ok", "screen": screen, "facts": remembered, "observations": observations,
+                        "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+                        "rules": {"priority": "scouting", "next": "这是对手棋盘。按画面里确认的对手棋子回答。"},
+                    }
+                snapshot, preserve_board = screen_facts(screen, snapshot, remembered)
+                observed_at = observation.observed_at
+                remember_topic = observation.requested and screen["view"] == "own_board"
+            if "purchase" in snapshot.get("chase", {}):
+                purchase_status = match.record_chase_purchase(snapshot, source, observed_at)
+                if purchase_status in ("recorded", "new_round"):
+                    session.match_revision += 1
+            elif snapshot and not match.update(
+                snapshot, source, observed_at,
+                confirm_augment_round=focus == "augment_observation", preserve_board=preserve_board,
+            ):
+                return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
+            elif snapshot and not example:
+                session.match_revision += 1
+            if source != "screen" and snapshot.get("star_updates") and purchase_status not in ("already_recorded", "recount"):
+                star_question = match.update_stars(snapshot["star_updates"], now)
+            elif purchase_status == "recount" and snapshot.get("star_updates"):
+                star_question = "能确认一下现在的上场名单和星级吗？"
+            if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
+                equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
+            facts, provenance = match.view(now)
+            conflicts = match.number_conflicts()
+            revision = session.match_revision
+            if focus == "equipment":
+                equipment_request, clarification = match.equipment_request(equipment_request, now)
+
+        result = {
+            "status": "ok",
+            "sample": example,
+            "facts": facts,
+            "observations": provenance,
+            "answer_guide": reply_guide + COACH_GUIDE,
+        }
+        if screen is not None:
+            result["screen"] = screen
+            result["answer_guide"] += SCREEN_ANSWER_GUIDE
+            if observation.requested:
+                self.logger.info("金铲铲看图已核对画面视角")
+            if screen["view"] == "own_combat" and focus == "position":
+                result["rules"] = {"priority": "position", "next": "按已确认的敌我归属回应这张图。"}
+                return result
+        if purchase_status:
+            result["purchase_status"] = purchase_status
+        if purchase_status in ("recount", "new_round") and focus in ("auto", "chase", "chase_count"):
+            champion = snapshot["chase"].get("champion") or facts.get("chase", {}).get("champion", "这张牌")
+            return {
+                **result, "rules": {
+                    "priority": "clarify",
+                    "question": f"买完后，你场上和备战席一共有几张{champion}？",
+                },
+            }
+        if focus == "synergy" and star_question:
+            return {**result, "rules": {"priority": "clarify", "question": star_question}}
+        if equipment_question:
+            return {**result, "rules": {"priority": "clarify", "question": equipment_question}}
+        if focus == "augment_observation":
+            options = snapshot.get("augment_options", ())
+            match_round = facts.get("round")
+            if options and not match_round:
+                rules = {"priority": "clarify", "question": "你看到这些强化时是哪个回合？"}
+            elif options:
+                names = "、".join(option["name"] for option in options)
+                rules = {"priority": "augment_observed", "next": f"记下 {match_round} 看到的{names}。"}
+            elif snapshot.get("augment_refreshed") or "augment_options" in snapshot:
+                rules = {"priority": "augment_panel_cleared", "next": "你可以接着告诉我新面板上的候选。"}
+            elif match_round and facts.get("augment_options"):
+                rules = {"priority": "augment_observed", "next": f"我记下 {match_round} 的强化候选了。"}
+            else:
+                rules = {"priority": "clarify", "question": "这一轮你看到了哪条强化？"}
+            return {**result, "rules": rules}
+        if focus == "equipment":
+            result["answer_guide"] = reply_guide + EQUIPMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
+            result["equipment_request"] = equipment_request
+            if clarification:
+                result["rules"] = {"priority": "equipment_clarify", "question": clarification}
+                return result
+            result["official_equipment"], result["rules"] = await self.references.equipment_reference(
+                facts, equipment_request,
+            )
+            if not example:
+                with session.lock:
+                    if revision != session.match_revision:
+                        return {"status": "expired", "message": "这轮信息已经更新，请结合最新装备再算。"}
+                    if remember_topic and (facts.get("health") != 0 or "health" in conflicts):
+                        match.remember_equipment(equipment_request, result["official_equipment"], now)
+                    match.review.advice(facts, result["rules"], persona_name=persona.label)
+            return result
+        if facts.get("health") == 0 and "health" not in conflicts:
+            result["rules"] = turn_advice(facts, focus, {}, [], False)
+            return result
+        if source != "screen" and snapshot.get("chase", {}).get("clear"):
+            result["rules"] = {"priority": "chase_cleared", "next": "先停追这张牌，按现在的战力打一轮。"}
+            return result
+        if focus == "chase_count" or (purchase_status == "already_recorded" and focus in ("auto", "chase")):
+            plan = facts.get("chase", {})
+            estimate = await self.references.chase_count_reference(plan)
+            if not example:
+                with session.lock:
+                    if revision != session.match_revision:
+                        return {"status": "expired", "message": "对局刚更新，请按现在的持有量再查。"}
+            result["official_pool"] = estimate
+            result["rules"] = chase_count_advice(plan, estimate)
+            return result
+        if (focus in ("auto", "augment") and source != "screen" and snapshot.get("augment_picks")
+                and not snapshot.get("augment_options") and (snapshot.get("augment_pick_round") or not facts.get("augment_options"))):
+            picks = "、".join(snapshot["augment_picks"])
+            result["rules"] = {"priority": "augment_recorded", "next": f"记住这局选过{picks}了。"}
+            return result
+        wants_augments = focus == "augment" or (focus == "auto" and bool(snapshot.get("augment_options")))
+        chase = facts.get("chase", {})
+        wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
+        eligible_offers = completing_offers(facts) if focus in ("auto", "tempo", "chase") else []
+        missing_prices = {
+            canonical_name(card["name"]) for offer in eligible_offers for card in offer["cards"] if "cost" not in card
+        }
+        has_lineup_evidence = any(
+            facts.get(key) for key in ("units", "pairs", "components", "items", "targets", "board", "bench")
+        )
+        has_synergy_evidence = bool(facts.get("board") or facts.get("trait_targets"))
+        wants_lineup = focus == "lineup" or (focus == "auto" and facts.get("targets") and not wants_chase)
+        wants_synergy = focus in ("synergy", "lineup") or (
+            focus == "auto" and (facts.get("trait_targets") or facts.get("bench"))
+        ) or ((focus == "tempo" or wants_chase) and facts.get("bench"))
+        lookups = {}
+        if wants_augments:
+            result["answer_guide"] = reply_guide + AUGMENT_GUIDE + (SCREEN_ANSWER_GUIDE if screen else "")
+            result["official_augments"] = await self.references.augment_reference(facts)
+        else:
+            if wants_lineup and has_lineup_evidence:
+                lookups["official_lineups"] = self.references.catalogue.lookup("lineup", [], board=facts)
+            if wants_synergy and has_synergy_evidence:
+                lookups["official_synergies"] = self.references.synergy_reference(facts)
+        if wants_chase and chase.get("target_stars") and chase.get("own") is not None:
+            lookups["official_pool"] = self.references.chase_reference(chase)
+        if missing_prices:
+            lookups["shop_prices"] = self.references.shop_prices(missing_prices)
+
+        if lookups:
+            try:
+                async with asyncio.timeout(11):
+                    references = await asyncio.gather(*lookups.values())
+            except TimeoutError:
+                references = [
+                    {} if key == "shop_prices" else {"status": "unavailable", "message": "本轮官网查询超时。"}
+                    for key in lookups
+                ]
+            result.update(zip(lookups, references))
+
+        offers = price_offers(eligible_offers, result.pop("shop_prices", {}))
+
+        def recommend(values):
+            if wants_augments:
+                return selection_rules(result["official_augments"], values, persona=persona)
+            return turn_advice(values, focus, result, offers, wants_chase, persona=persona)
+
+        rules = confirm_number(facts, conflicts, recommend(facts), recommend)
+        if not wants_augments and wants_lineup and not has_lineup_evidence and "question" not in rules:
+            rules["question"] = "手上最有把握的主 C 是谁，或者你已经有哪些成装？"
+        result["rules"] = rules
+        if conflicts:
+            result["number_conflicts"] = {
+                key: {"player": facts[key], "screen": screen_value} for key, screen_value in conflicts.items()
+            }
+        if not example:
+            with session.lock:
+                if revision != session.match_revision:
+                    return {"status": "expired", "message": "这轮信息已经更新，请结合最新情况重新判断。"}
+                confirmed = {key: value for key, value in facts.items() if key not in conflicts}
+                match.review.advice(confirmed, rules, persona_name=persona.label)
+        return result
+
+    async def augment_pool(self, *, round: str | None = None, augments: list | None = None,
+                           offer_rarity: str | None = None, encounter: str = "", other_mode: str = "",
+                           previous_augment: str = "", use_match: bool = True, list_all: bool = False,
+                           screen_panel: dict | None = None, **_):
+        session = self.session
+        guide = {"answer_guide": session.reply_guide() + AUGMENT_POOL_GUIDE}
+        if other_mode := clean(other_mode)[:36]:
+            return {
+                **guide, "status": "unknown", "mode": other_mode,
+                "message": f"还没有核实{other_mode}的强化回合规则。",
+            }
+        round_ = clean_round(round)
+        if round is not None and round_ is None:
+            return {**guide, "status": "round_required", "question": "你想查哪个回合？可以说 4-2。"}
+        if offer_rarity is not None and offer_rarity not in AUGMENT_TIERS:
+            return {**guide, "status": "invalid_rarity", "question": "这轮的面板是银色、金色还是棱彩？"}
+        queries = clean_options(augments) if isinstance(augments, list) else ()
+        if augments and not queries:
+            return {**guide, "status": "query_required", "question": "你想查哪一个强化？可以说它的全名。"}
+        if isinstance(screen_panel, dict) and use_match is not False:
+            recorded = await self.coach(
+                focus="augment_observation", source="screen",
+                observation_id=screen_panel.get("observation_id", ""),
+                screen_context={"view": "own_augment_panel"},
+                snapshot={
+                    "round": screen_panel.get("round"),
+                    "augment_options": screen_panel.get("options"),
+                    "augment_offer_rarity": screen_panel.get("rarity"),
+                    "opening_encounter": screen_panel.get("encounter"),
+                },
+            )
+            if recorded["status"] != "ok":
+                return {**guide, **recorded}
+        supplied_encounter = clean(encounter)[:60]
+        previous_augment = clean(previous_augment)[:60]
+        with session.lock:
+            facts, _ = session.match.view(time.monotonic()) if use_match is not False else ({}, {})
+            revision = session.match_revision
+            current_round = facts.get("round")
+            round_ = round_ or current_round
+            observed = session.match.augment_observations(round_, current_round) if round_ and use_match is not False else []
+            remembered_encounter = facts.get("opening_encounter", "")
+            previous_picks = []
+            if (
+                use_match is not False and not previous_augment and (supplied_encounter or remembered_encounter)
+                and round_ and (previous_round := previous_offer_round(round_))
+            ):
+                if history := session.match.review.entries(previous_round, "augment"):
+                    previous_picks = history[0].get("selected_augments", [])
+        if not round_:
+            return {**guide, "status": "round_required", "question": "现在是哪个回合？可以说 4-2。"}
+        panel = facts.get("augment_options", []) if round_ == current_round else []
+        remembered_tier = facts.get("augment_offer_rarity") if round_ == current_round else None
+        uses_match_facts = (
+            round is None or bool(panel or observed or previous_picks or (remembered_tier and not offer_rarity))
+            or bool(remembered_encounter and not supplied_encounter)
+        )
+        try:
+            async with asyncio.timeout(11):
+                season, data, reference = await self.references.catalogue.tables(("hexurl",))
+        except TimeoutError:
+            season, data, reference = None, {}, {}
+        if uses_match_facts:
+            with session.lock:
+                if revision != session.match_revision:
+                    return {
+                        **guide, "status": "expired", "message": "对局刚更新，请用最新回合再查一次。",
+                    }
+        records = (
+            reference_records("augment", data, season, None)
+            if season and "hexurl" in data and not reference.get("stale") else []
+        )
+        if not records:
+            unavailable = {
+                "status": "unavailable", "round": round_, "message": "暂时无法核对当前版本的官网强化图鉴。",
+            }
+            evidence = reports_from_observations(queries, observed, round_)
+            return {**reference, **guide, **(evidence or unavailable)}
+        return {
+            **reference,
+            **guide,
+            **augment_pool_report(
+                season, records, round_, queries=queries, panel=panel,
+                offer_rarity=offer_rarity or remembered_tier, encounter=supplied_encounter or remembered_encounter,
+                previous_augment=previous_augment, previous_picks=previous_picks, list_all=list_all is True,
+                observations=observed,
+            ),
+        }

@@ -1,0 +1,304 @@
+"""Own the active companion session and its shared state."""
+
+from __future__ import annotations
+
+import asyncio
+import ntpath
+import sys
+import time
+from dataclasses import dataclass
+from threading import Lock
+from typing import TYPE_CHECKING
+
+from plugin.sdk.plugin import Err, Ok, SdkError
+
+from .capture import normalize_executable
+from .invitation import GameLaunch, LaunchInvitation
+from .match_input import clean_round
+from .match_state import MatchContext
+from .personas import DEFAULT_PERSONA, PERSONAS, Persona
+from .recap import ANSWER_GUIDE as REVIEW_GUIDE
+
+if TYPE_CHECKING:
+    from plugin.sdk.plugin import NekoPluginBase
+
+LOOK_WINDOW_SECONDS = 25
+WATCH_DURATION_SECONDS = 90 * 60
+WINDOW_HELP = "请在发出请求后切回金铲铲游戏窗口。持续识别失败时，可以在插件设置填写游戏程序的完整路径。"
+MOUSE_BUSY_HELP = "取图时鼠标还按着。松手后可以再点一次「看一眼棋盘」。"
+LOOK_STATUS_MESSAGES = {
+    WINDOW_HELP: f"请在发出请求后 {LOOK_WINDOW_SECONDS} 秒内切回金铲铲窗口。",
+    MOUSE_BUSY_HELP: "等你松开鼠标后继续看图。",
+}
+LOOK_FAILED = "这次没有拿到画面。"
+ROLE_GUIDE = "沿用这段会话的角色人设、称呼和说话习惯。用自己的话表达建议，保留会影响行动的条件和数值。"
+LIVE_REPLY_GUIDE = (
+    "局内先用一句话说最值得做的动作，必要时补一句理由。"
+    "有决定性的未知信息时只问一项。玩家想细聊时再展开。"
+)
+INVITE_SETTING = "companion.invite_on_launch"
+PERSONA_SETTING = "companion.persona"
+
+
+@dataclass
+class LookRequest:
+    question: str
+    expires_at: float
+    problem: str = WINDOW_HELP
+
+
+@dataclass(frozen=True)
+class ScreenObservation:
+    token: str
+    observed_at: float
+    requested: bool = False
+
+
+class CompanionSession:
+    def __init__(self, host: NekoPluginBase):
+        self.host = host
+        self.role = "YUI"
+        self.persona_id = DEFAULT_PERSONA
+        self.watch_interval = 90
+        self.game_executable = ""
+        self.path_error = False
+        # Shared by chat tools, the observation timer, and the Windows mouse monitor.
+        self.lock = Lock()
+        self.mode = "idle"
+        self.pending_look: LookRequest | None = None
+        self.look_feedback = ""
+        self.watch_until = 0.0
+        self.next_watch = 0.0
+        self.last_frame: bytes | None = None
+        self.watch_revision = 0
+        self.capturing = False
+        self.match = MatchContext()
+        self.match_revision = 0
+        self.screen_observation: ScreenObservation | None = None
+        self.input_game_pid: int | None = None
+        self.input_notice_pids: set[int] = set()
+        self.input_notice_retry_at = 0.0
+        self.invite_on_launch = True
+        self._settings_lock = asyncio.Lock()
+        self.launch = GameLaunch()
+        self.handled_launch = 0
+        self.invitation: LaunchInvitation | None = None
+
+    async def load_settings(self):
+        config = await self.host.config.dump()
+        settings = config.get("companion")
+        if isinstance(settings, dict):
+            self.invite_on_launch = settings.get("invite_on_launch") is not False
+            persona = settings.get("persona")
+            if isinstance(persona, str) and persona in PERSONAS:
+                self.persona_id = persona
+            role = settings.get("role_name")
+            if isinstance(role, str) and role.strip():
+                self.role = role.strip()
+            interval = settings.get("watch_interval_seconds")
+            if type(interval) is int:
+                self.watch_interval = max(45, min(300, interval))
+            path = settings.get("game_executable")
+            if isinstance(path, str) and path.strip():
+                self.game_executable = normalize_executable(path)
+                drive, tail = ntpath.splitdrive(self.game_executable)
+                if not (drive and tail.startswith("\\") and tail.endswith(".exe")):
+                    self.path_error = True
+
+    def reply_guide(self, *, live: bool = False, persona: Persona | None = None) -> str:
+        guide = ROLE_GUIDE + (LIVE_REPLY_GUIDE if live else "")
+        if persona is None:
+            persona = PERSONAS[self.persona_id]
+        if persona.guidance:
+            guide += (
+                f"这次金铲铲陪玩采用「{persona.label}」语气。{persona.guidance}"
+                "回合、数值和建议的依据按本次工具结果。该问确认问题时直接问，玩笑最多一句，措辞随局势变化。"
+            )
+        return guide
+
+    def set_mode(self, mode: str):
+        if mode != "idle":
+            self.mark_launch_handled("陪伴已开启。")
+        self.mode = mode
+        self.watch_revision += 1
+        self.pending_look = None
+        self.look_feedback = ""
+        self.last_frame = None
+        self.watch_until = 0.0
+        self.next_watch = 0.0
+        self.screen_observation = None
+
+    def reset_match(self):
+        self.match.clear()
+        self.match_revision += 1
+        self.input_notice_pids.clear()
+        self.input_notice_retry_at = 0.0
+
+    def start_quiet(self, *, new_match: bool) -> dict:
+        if new_match:
+            self.reset_match()
+        self.set_mode("quiet")
+        return {
+            "mode": self.mode,
+            "message": PERSONAS[self.persona_id].welcome,
+            "answer_guide": self.reply_guide() + "简短回应，等玩家开口再聊操作。",
+        }
+
+    def start_watching(self, now: float, *, new_match: bool = False) -> dict:
+        if problem := self._capture_problem():
+            return {"message": problem}
+        if self.mode != "watching" or new_match:
+            if new_match:
+                self.reset_match()
+            self.set_mode("watching")
+            self.watch_until = now + WATCH_DURATION_SECONDS
+        return {
+            "mode": self.mode,
+            "message": f"边看边聊已开启。切回游戏后我会看一眼，有变化时两次点评至少间隔 {self.watch_interval} 秒。",
+        }
+
+    def _capture_problem(self) -> str:
+        if sys.platform != "win32":
+            return "棋盘截图需要在 Windows 上运行猫娘计划。可以继续文字陪聊。"
+        if self.path_error:
+            return "请在插件设置填写游戏程序的 .exe 完整路径，或清空该设置后重启插件。"
+        return ""
+
+    def expire_watch(self, now: float):
+        if self.mode == "watching" and now >= self.watch_until:
+            self.mode = "quiet"
+            self.last_frame = None
+            if self.screen_observation and not self.screen_observation.requested:
+                self.screen_observation = None
+
+    def mark_launch_handled(self, message: str):
+        self.handled_launch = self.launch.number
+        if self.invitation and not self.invitation.resolution:
+            self.invitation.resolution = message
+
+    async def set_launch_invitation(self, enabled: bool):
+        if type(enabled) is not bool:
+            return Err(SdkError("请选择开启或关闭邀请。"))
+        async with self._settings_lock:
+            try:
+                await self.host.config.set(INVITE_SETTING, enabled, timeout=3.0)
+            except SdkError:
+                return Err(SdkError("这次没能保存邀请设置，请再试一次。"))
+            with self.lock:
+                self.invite_on_launch = enabled
+                if not enabled and self.invitation and not self.invitation.resolution:
+                    self.mark_launch_handled("已关闭开游戏邀请。")
+        return Ok({"invite_on_launch": enabled})
+
+    async def _change_persona(self, persona: str) -> dict:
+        if not isinstance(persona, str) or persona not in PERSONAS:
+            labels = "、".join(choice.label for choice in PERSONAS.values())
+            return {"status": "invalid_persona", "message": f"可以选{labels}。"}
+        async with self._settings_lock:
+            if persona != self.persona_id:
+                try:
+                    await self.host.config.set(PERSONA_SETTING, persona, timeout=3.0)
+                except SdkError:
+                    return {"status": "save_failed", "message": "这次没能保存陪玩人设，请再试一次。"}
+                with self.lock:
+                    self.persona_id = persona
+            label = PERSONAS[persona].label
+            return {
+                "status": "ok",
+                "persona": persona,
+                "message": f"陪玩已切换为「{label}」。",
+                "answer_guide": self.reply_guide() + "简短确认切换，接着聊玩家的问题。",
+            }
+
+    async def companion(self, *, action: str, details: str = "", round: str | None = None,
+                        review_topic: str = "", persona: str = "", keep_active: bool = False, **_):
+        if action == "persona":
+            return await self._change_persona(persona)
+        now = time.monotonic()
+        details = details.strip()[:240] if isinstance(details, str) else ""
+
+        with self.lock:
+            self.expire_watch(now)
+            if action == "start":
+                if self.mode != "idle":
+                    return {"mode": self.mode, "message": "陪伴已经开启。"}
+                return self.start_quiet(new_match=True)
+            if action == "new_match":
+                if self.mode == "watching":
+                    return self.start_watching(now, new_match=True)
+                return self.start_quiet(new_match=True)
+            if action == "quiet":
+                return self.start_quiet(new_match=False)
+            if action == "watch":
+                return self.start_watching(now, new_match=keep_active and self.mode == "idle")
+            if action == "look":
+                if problem := self._capture_problem():
+                    return {"message": problem}
+                self.mark_launch_handled("已开始处理看图请求。")
+                self.watch_revision += 1
+                self.pending_look = LookRequest(details, now + LOOK_WINDOW_SECONDS)
+                self.look_feedback = ""
+                self.screen_observation = None
+                self.host.logger.info("金铲铲看图收到主动请求")
+                return {"status": "waiting_for_window", "message": "切回游戏，我抓到画面就回答你。"}
+            if action == "review":
+                match_round = clean_round(round)
+                if round is not None and match_round is None:
+                    return {"status": "invalid_round", "question": "你想回看哪个回合？可以说 4-2。"}
+                topic = review_topic if review_topic in ("augment", "equipment") else ""
+                records = self.match.review.entries(match_round, topic)
+                return {
+                    "mode": self.mode,
+                    "status": "ok" if records else "no_review",
+                    "key_rounds": records[-1:] if topic else records[-2:],
+                    "message": "" if records else "这局暂时没有对应的回合记录。",
+                    "answer_guide": self.reply_guide() + REVIEW_GUIDE,
+                }
+            if action in ("finish", "stop"):
+                facts, _ = self.match.view(now)
+                review = self.match.review.entries() if action == "finish" else []
+                self.mark_launch_handled("这次陪伴已结束。")
+                self.reset_match()
+                self.set_mode("idle")
+                if action == "finish":
+                    return {
+                        "mode": self.mode,
+                        "player_report": details,
+                        "last_reported_board": facts,
+                        "key_rounds": review,
+                        "message": "本局陪伴已结束。从关键回合记录里挑一两轮复盘。",
+                        "answer_guide": self.reply_guide() + REVIEW_GUIDE,
+                    }
+                return {"mode": self.mode, "message": "金铲铲陪伴已结束。"}
+            if action == "status":
+                pending = self.pending_look if self.pending_look and now < self.pending_look.expires_at else None
+                result = {
+                    "mode": self.mode,
+                    "look_pending": pending is not None,
+                    "role": self.role,
+                    "persona": self.persona_id,
+                    "persona_name": PERSONAS[self.persona_id].label,
+                    "persona_choices": [persona.label for persona in PERSONAS.values()],
+                    "personas": [
+                        {"id": key, "label": persona.label, "approach": persona.approach, "preview": persona.preview}
+                        for key, persona in PERSONAS.items()
+                    ],
+                    "invite_on_launch": self.invite_on_launch,
+                }
+                invitation = self.invitation
+                if (
+                    self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open
+                    and invitation and not invitation.resolution and invitation.launch == self.launch.number
+                ):
+                    result["launch_invitation"] = invitation.token
+                if self.input_game_pid is not None and (self.mode != "idle" or pending):
+                    result["mouse_passthrough"] = True
+                if pending:
+                    result["look_feedback"] = LOOK_STATUS_MESSAGES.get(pending.problem, pending.problem)
+                elif self.pending_look:
+                    result["look_feedback"] = LOOK_FAILED + self.pending_look.problem
+                elif self.look_feedback:
+                    result["look_feedback"] = self.look_feedback
+                return result
+
+        return {"status": "unknown_action", "message": "请选一种金铲铲陪伴操作。"}

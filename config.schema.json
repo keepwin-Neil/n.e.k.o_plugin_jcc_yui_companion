@@ -1,0 +1,43 @@
+{
+  "type": "object",
+  "properties": {
+    "companion": {
+      "type": "object",
+      "title": "金铲铲陪伴",
+      "properties": {
+        "role_name": {
+          "type": "string",
+          "title": "角色名称",
+          "description": "填写猫娘计划里的角色名。修改后重新启动插件。",
+          "default": "YUI"
+        },
+        "persona": {
+          "type": "string",
+          "title": "陪玩人设",
+          "description": "可在陪伴面板选择并查看示例。original 对应原版语气、strategist 对应冷静军师、banter 对应吐槽搭子、caster 对应热血解说、reroll 对应赌狗搭子。在这里修改后重启插件。",
+          "enum": ["original", "strategist", "banter", "caster", "reroll"],
+          "default": "original"
+        },
+        "invite_on_launch": {
+          "type": "boolean",
+          "title": "打开金铲铲时邀请我",
+          "description": "游戏切到前台后，可以在角色聊天或陪伴面板回应邀请。在陪伴面板切换会立即生效，在这里修改后重新启动插件。",
+          "default": true
+        },
+        "watch_interval_seconds": {
+          "type": "integer",
+          "title": "主动聊棋间隔（秒）",
+          "description": "开启「边看边聊」后两次主动点评的最短间隔。修改后重新启动插件。",
+          "minimum": 45,
+          "maximum": 300,
+          "default": 90
+        },
+        "game_executable": {
+          "type": "string",
+          "title": "游戏程序完整路径",
+          "description": "留空时自动识别。若识别失败，填金铲铲游戏窗口所属的 .exe 完整路径，再重启插件。"
+        }
+      }
+    }
+  }
+}

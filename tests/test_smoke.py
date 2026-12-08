@@ -1,0 +1,38 @@
+import tomllib
+from pathlib import Path
+
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion
+from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
+from plugin.sdk.plugin import NekoPluginBase
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_manifest_loads_sdk_entrypoint() -> None:
+    manifest = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))
+
+    assert manifest["plugin"]["id"] == "jcc_yui_companion"
+    assert manifest["plugin"]["entry"] == "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
+    assert issubclass(YuiJccCompanion, NekoPluginBase)
+    assert (ROOT / manifest["plugin"]["ui"]["panel"][0]["entry"]).is_file()
+
+
+def test_review_permissions_and_defaults() -> None:
+    manifest = tomllib.loads((ROOT / "plugin.toml").read_text(encoding="utf-8"))
+    defaults = tomllib.loads((ROOT / "config.example.toml").read_text(encoding="utf-8"))
+
+    assert manifest["plugin_runtime"]["auto_start"] is False
+    assert defaults["companion"]["game_executable"] == ""
+    assert manifest["permissions"]["require"]["system.network:connect"]["hosts"] == [
+        "jcc.qq.com",
+        "game.gtimg.cn",
+    ]
+
+
+def test_game_window_needs_matching_executable() -> None:
+    game = r"C:\Games\金铲铲之战\game\x64\package\jkchess_hd.exe"
+    browser = r"C:\Program Files\Browser\browser.exe"
+
+    assert is_game_window("jkchess_hd", game)
+    assert not is_game_window("金铲铲之战", browser)
+    assert not is_game_window("jkchess_hd", game, normalize_executable(r"D:\OtherGame\board.exe"))
