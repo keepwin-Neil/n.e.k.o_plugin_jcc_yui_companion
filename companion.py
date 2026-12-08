@@ -88,6 +88,7 @@ class CompanionSession:
         self.match_launch = 0
         self.match_board_pid: int | None = None
         self.match_needs_confirmation = False
+        self.match_confirmation_round: str | None = None
         self.waiting_for_board = False
         self.reaction: MatchReaction | None = None
         self.input_enabled = False
@@ -161,16 +162,22 @@ class CompanionSession:
     def confirm_match(self):
         self.match_launch = self.launch.number if self.launch.is_open else 0
         self.match_board_pid = self.launch.board_pid
-        self.match_needs_confirmation = False
         self.waiting_for_board = False
+        self.clear_match_confirmation()
 
-    def require_match_confirmation(self):
+    def clear_match_confirmation(self):
+        self.match_needs_confirmation = False
+        self.match_confirmation_round = None
+
+    def require_match_confirmation(self, *, reported_round: str | None = None):
         if not self.match_needs_confirmation:
             self.match_needs_confirmation = True
-            self.waiting_for_board = False
+            self.match_confirmation_round = reported_round
             self.clear_observation()
-            self.last_frame = None
-            self.next_watch = 0.0
+            if reported_round is None:
+                self.waiting_for_board = False
+                self.last_frame = None
+                self.next_watch = 0.0
             self.match_generation += 1
             self.match_revision += 1
 
@@ -318,6 +325,8 @@ class CompanionSession:
 
         with self.lock:
             self.expire_watch(now)
+            if self.match_needs_confirmation and action in ("start", "watch"):
+                return {"mode": self.mode, "message": "请先确认是继续本局，还是新开一局。"}
             if action == "start":
                 if self.mode != "idle":
                     return {"mode": self.mode, "message": "陪伴已经开启。"}
@@ -327,10 +336,12 @@ class CompanionSession:
                     return self.start_watching(now, new_match=True)
                 return self.start_quiet(new_match=True)
             if action == "resume_match":
+                if self.match_confirmation_round is not None:
+                    self.clear_match_confirmation()
+                elif self.match_needs_confirmation:
+                    self.confirm_match()
                 if self.waiting_for_board:
                     return {"mode": self.mode, "message": "本局记录还在，等棋盘窗口回来就能继续。"}
-                if self.match_needs_confirmation:
-                    self.confirm_match()
                 return {"mode": self.mode, "message": "已继续刚才这局，记录还在。"}
             if action in ("restore_mouse", "pass_mouse"):
                 self.input_enabled = action == "pass_mouse" and self.mode != "idle"
@@ -410,12 +421,14 @@ class CompanionSession:
                     "invite_on_launch": self.invite_on_launch,
                     "vision_acknowledged": self.vision_acknowledged,
                     "match_needs_confirmation": self.match_needs_confirmation,
+                    "match_confirmation_round": self.match_confirmation_round,
                     "waiting_for_board": self.waiting_for_board,
                     "mouse_assist": self.input_enabled,
                 }
                 invitation = self.invitation
                 if (
                     self.mode == "idle" and pending is None and self.invite_on_launch and self.launch.is_open
+                    and not self.match_needs_confirmation
                     and invitation and not invitation.resolution and invitation.launch == self.launch.number
                 ):
                     result["launch_invitation"] = invitation.token

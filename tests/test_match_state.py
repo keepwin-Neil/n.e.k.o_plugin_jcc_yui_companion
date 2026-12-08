@@ -40,9 +40,11 @@ def test_coach_round_correction_and_new_match_through_chat_entries():
         question = await coach.coach(snapshot={"round": "4-2"})
         assert question["status"] == "round_confirmation"
         assert question["rules"]["priority"] == "clarify"
+        assert (await coach.coach(snapshot={"gold": 25}))["status"] == "match_confirmation"
 
         updated = await coach.coach(snapshot={"round": "4-2", "round_corrected": True})
         assert updated["facts"]["round"] == "4-2"
+        assert not session.match_needs_confirmation
         review = await session.companion(action="review", round="3-2")
         assert review["key_rounds"][0]["selected_augments"] == ["存心失利"]
 

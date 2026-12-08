@@ -6,6 +6,7 @@ from plugin.plugins.jcc_yui_companion import coach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.screen_context import SCREEN_OBSERVATION_SECONDS
+from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 
 OWN_BOARD = {"view": "own_board", "evidence": "玩家确认自己的棋盘"}
 OPPONENT_BOARD = {
@@ -87,15 +88,72 @@ def test_scouting_view_requires_clarification_if_it_also_reports_own_units(monke
 
 def test_unknown_view_can_be_resolved_and_early_round_prompts_for_a_new_match(monkeypatch):
     clock, session, reviewer = setup_screen(monkeypatch)
-    session.match.update({"round": "4-7", "health": 10}, "player", clock.now - 1)
+    session.match.update({"round": "4-7", "health": 10, "opening_encounter": "黄金终章"}, "player", clock.now - 1)
+    tactics = TacticsPanel(session, reviewer.references)
     args = {"source": "screen", "observation_id": "current", "focus": "position"}
 
     async def check():
         assert (await reviewer.coach(**args))["status"] == "view_required"
+        clock.now += 3
+        assert session.match.update({"gold": 8}, "player", clock.now)
         new_board = await reviewer.coach(screen_context=OWN_BOARD, snapshot={"round": "2-1", "health": 100}, **args)
         assert new_board["status"] == "round_confirmation"
         assert "新一局" in new_board["rules"]["question"]
-        assert session.match.view(clock.now)[0] == {"round": "4-7", "health": 10}
+        status = await session.companion(action="status")
+        assert status["match_needs_confirmation"] and status["match_confirmation_round"] == "2-1"
+        assert session.screen_observation is None
+        assert session.match.view(clock.now)[0] == {
+            "round": "4-7", "health": 10, "gold": 8, "opening_encounter": "黄金终章",
+        }
+        assert (await reviewer.coach(focus="tempo"))["status"] == "match_confirmation"
+        assert (await reviewer.augment_pool(round="2-1"))["status"] == "match_confirmation"
+        assert tactics.state()["match_needs_confirmation"] and tactics.state()["facts"] == {}
+        assert (await reviewer.coach(focus="tempo", source="example", snapshot={"health": 100}))["status"] == "ok"
+        assert (await session.companion(action="start"))["mode"] == "idle"
+        assert session.match_needs_confirmation
+
+        await session.companion(action="new_match")
+        assert (await reviewer.coach(snapshot={"round": "2-1"}))["facts"] == {"round": "2-1"}
+        assert not (await session.companion(action="status"))["match_needs_confirmation"]
+
+    asyncio.run(check())
+
+
+def test_a_delayed_screenshot_from_an_older_round_expires_without_a_match_prompt(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    clock.now += 8
+    assert session.match.update({"round": "4-3", "gold": 25}, "player", clock.now - 1)
+
+    async def check():
+        result = await reviewer.coach(
+            focus="position", source="screen", observation_id="current",
+            screen_context=OWN_BOARD, snapshot={"round": "4-2", "gold": 35},
+        )
+        assert result["status"] == "expired"
+        assert not session.match_needs_confirmation
+        assert session.match.view(clock.now)[0] == {"round": "4-3", "gold": 25}
+
+    asyncio.run(check())
+
+
+def test_continuing_after_a_round_misread_keeps_the_watch_interval_and_match_records(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    session.next_watch = clock.now + 80
+    session.last_frame = b"last frame"
+    session.match_board_pid = 10
+    assert session.match.update({"round": "5-1", "gold": 25}, "player", clock.now - 1)
+
+    async def check():
+        await reviewer.coach(
+            focus="position", source="screen", observation_id="current",
+            screen_context=OWN_BOARD, snapshot={"round": "4-7"},
+        )
+        assert session.match_needs_confirmation
+        await session.companion(action="resume_match")
+        assert not session.match_needs_confirmation
+        assert session.match_board_pid == 10
+        assert session.next_watch == clock.now + 80 and session.last_frame == b"last frame"
+        assert (await reviewer.coach(focus="tempo"))["facts"] == {"round": "5-1", "gold": 25}
 
     asyncio.run(check())
 

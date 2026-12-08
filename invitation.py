@@ -130,6 +130,7 @@ async def answer_launch_invitation(session: CompanionSession, token: str, decisi
         invitation = session.invitation
         if (
             not session.invite_on_launch or session.mode != "idle" or session.pending_look is not None
+            or session.match_needs_confirmation
             or invitation is None or invitation.token != token or invitation.resolution
             or decision not in INVITE_DECISIONS
         ):
@@ -170,7 +171,7 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
         invitation = session.invitation
         if invitation and (invitation.launch != session.launch.number or not session.launch.tracking):
             invitation.resolution = invitation.resolution or "这次游戏邀请已结束。"
-        if session.mode != "idle" or session.pending_look is not None:
+        if session.mode != "idle" or session.pending_look is not None or session.match_needs_confirmation:
             session.mark_launch_handled("陪伴已开启。")
         if invitation and invitation.resolution:
             finished = invitation

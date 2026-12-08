@@ -9,6 +9,7 @@
   "panel.skipInvite": "这次跳过",
   "panel.look": "看一眼棋盘",
   "panel.confirmMatch": "检测到新的游戏窗口。选继续本局，或清空记录开新一局。",
+  "panel.confirmEarlierRound": "{round} 比已记录的回合更早。请确认继续本局，或开新一局。",
   "panel.waitingForBoard": "正在等棋盘窗口回来，本局记录会保留。",
   "panel.resumeMatch": "继续本局",
   "panel.newMatch": "新一局（清空本局记录）",

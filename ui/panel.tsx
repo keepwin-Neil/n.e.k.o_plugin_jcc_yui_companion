@@ -11,6 +11,7 @@ type CompanionState = {
   look_failed?: boolean
   vision_acknowledged?: boolean
   match_needs_confirmation?: boolean
+  match_confirmation_round?: string | null
   waiting_for_board?: boolean
   mouse_assist?: boolean
   mouse_passthrough?: boolean
@@ -35,14 +36,16 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const currentPersona = personas.find((persona) => persona.id === state?.persona)
   const equipment = state?.equipment_catalogue
   const mode = control ? state?.mode : undefined
-  const inviteToken = mode === "idle" && answerInvitation ? state?.launch_invitation : undefined
   const active = mode === "quiet" || mode === "watching"
   const matchNeedsConfirmation = state?.match_needs_confirmation === true
+  const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? state?.launch_invitation : undefined
   const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
   const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
-    statusMessage = t("panel.confirmMatch")
+    statusMessage = state?.match_confirmation_round
+      ? t("panel.confirmEarlierRound", { round: state.match_confirmation_round })
+      : t("panel.confirmMatch")
   } else if (inviteToken) {
     statusMessage = t("panel.invite")
   } else if (state?.waiting_for_board && (mode === "watching" || state?.look_pending) && !state?.look_failed) {
@@ -53,7 +56,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   }
   const monitorStatus = mode !== undefined && (
     mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true
-    || Boolean(state?.look_status) || equipment?.status === "checking"
+    || Boolean(state?.look_status) || equipment?.status === "checking" || matchNeedsConfirmation
   )
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
@@ -124,12 +127,12 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                 </ActionButton>
               </>
             )}
-            {control && mode === "idle" && !inviteToken && (
+            {control && mode === "idle" && !inviteToken && !matchNeedsConfirmation && (
               <ActionButton action={control} values={{ action: "start" }} onResult={clearError} onError={showError}>
                 {t("mode.quiet.label")}
               </ActionButton>
             )}
-            {control && active && (
+            {control && (active || matchNeedsConfirmation) && (
               <>
                 {matchNeedsConfirmation ? (
                   <ActionButton action={control} values={{ action: "resume_match" }} tone="primary" onResult={clearError} onError={showError}>
@@ -148,7 +151,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                     {t("panel.pauseWatching")}
                   </ActionButton>
                 )}
-                {(!state?.mouse_passthrough_issue || state.mouse_assist) && (
+                {active && (!state?.mouse_passthrough_issue || state.mouse_assist) && (
                   <ActionButton
                     action={control}
                     values={{ action: state?.mouse_assist ? "restore_mouse" : "pass_mouse" }}

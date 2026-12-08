@@ -9,6 +9,7 @@
   "panel.skipInvite": "Skip this time",
   "panel.look": "Look at the board",
   "panel.confirmMatch": "A new game window was detected. Continue this match or clear its records and start a new one.",
+  "panel.confirmEarlierRound": "Stage {round} is earlier than recorded. Confirm this match or start a new one.",
   "panel.waitingForBoard": "Waiting for the board window to return. This match's records are kept.",
   "panel.resumeMatch": "Continue this match",
   "panel.newMatch": "New match (clear records)",

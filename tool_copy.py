@@ -2,7 +2,7 @@
 
 COMPANION_ACTION_DESCRIPTION = (
     "start=邀请陪玩，已开始时继续本局。new_match=玩家明确说已开新一局或要求清空本局重来。"
-    "resume_match=窗口重开后，玩家明确说继续刚才那局。"
+    "resume_match=窗口重开或回合冲突后，玩家明确说继续刚才那局。"
     "look=明确请你看金铲铲棋盘，截取一张。"
     "watch=明确开启边看边聊，允许定时取图。quiet=停止看图，继续陪聊。"
     "review=局内回看刚才的建议或已发生的操作，也可查指定回合。"
@@ -49,6 +49,7 @@ COACH_TOOL_DESCRIPTION = (
     "商店能买的牌填 shop。刷新或买走商店牌后填 shop_changed。"
     "玩家说做过的关键行动、花费与结果时调用此工具并填 review，也可补记之前的回合。"
     "玩家明确纠正本局的当前回合时填 snapshot.round_corrected=true 和正确的 round。回看旧回合时用 review。"
+    "收到 round_confirmation 或 match_confirmation 时，先确认玩家是否开了新一局，再给对局建议。"
     "问海克斯怎么选、强化三选一时用 augment，按面板顺序填实际候选 augment_options。"
     "看不清完整说明时，传能看清的名称或完整效果。一项未知时继续对照其余已经核对的候选。"
     "已确认单个主 C 时，把名字填到 targets，已穿装备可以写在对应弈子上。"

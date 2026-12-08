@@ -80,6 +80,13 @@ class MatchContext:
     def current_round(self) -> str | None:
         return self._round
 
+    def is_earlier_round(self, reported_round: str | None) -> bool:
+        return bool(reported_round and self._round and round_key(reported_round) < round_key(self._round))
+
+    def round_recorded_after(self, observed_at: float) -> bool:
+        round_fact = self._facts.get("round")
+        return round_fact is not None and round_fact.observed_at > observed_at
+
     def clear(self):
         self._facts.clear()
         self._chase.clear()
@@ -323,8 +330,7 @@ class MatchContext:
             snapshot = {key: value for key, value in snapshot.items() if key not in ("board", "board_complete")}
         current_round = snapshot.get("round")
         if current_round and self._round and current_round != self._round:
-            rollback = round_key(current_round) < round_key(self._round)
-            if rollback:
+            if self.is_earlier_round(current_round):
                 if source != "player" or snapshot.get("round_corrected") is not True:
                     return False
                 self._augment_panels = {

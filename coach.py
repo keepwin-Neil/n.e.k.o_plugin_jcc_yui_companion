@@ -14,7 +14,7 @@ from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .equipment import clean_request as clean_equipment_request
 from .knowledge import clean, reference_records
-from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
+from .match_input import FOCUSES, clean_round, clean_snapshot
 from .match_state import MatchContext
 from .personas import PERSONAS
 from .prompts import AUGMENT_GUIDE, AUGMENT_POOL_GUIDE, COACH_GUIDE, EQUIPMENT_GUIDE, SCREEN_ANSWER_GUIDE
@@ -61,7 +61,11 @@ class MatchCoach:
             match = MatchContext() if example else session.match
             match.name_key = name_key
             remembered, observations = match.view(now)
-            if not example and session.match_needs_confirmation:
+            round_corrected = source == "player" and snapshot.get("round_corrected") is True
+            resolving_round = (
+                round_corrected and session.match_confirmation_round is not None and "augment_pick_replaces" not in snapshot
+            )
+            if not example and session.match_needs_confirmation and not resolving_round:
                 return {
                     "status": "match_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
                     "rules": {"priority": "clarify", "question": "这是新一局，还是继续刚才那局？"},
@@ -121,18 +125,23 @@ class MatchCoach:
                     }
                 if first_screen_read:
                     snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
-                    if screen_round := snapshot.get("round"):
-                        current_round = match.current_round
-                        if current_round and round_key(screen_round) < round_key(current_round):
-                            return {
-                                "status": "round_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
-                                "rules": {
-                                    "priority": "clarify",
-                                    "question": f"图上像是 {screen_round}，你现在开了新一局，还是还在刚才那局？",
-                                },
-                            }
                 observed_at = observation.observed_at
                 remember_topic = first_screen_read and observation.requested and screen["view"] == "own_board"
+
+            reported_round = snapshot.get("round")
+            if match.is_earlier_round(reported_round) and not round_corrected:
+                if source == "screen" and match.round_recorded_after(observed_at):
+                    return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
+                session.require_match_confirmation(reported_round=reported_round)
+                question = (
+                    f"图上像是 {reported_round}，你现在开了新一局，还是还在刚才那局？" if source == "screen"
+                    else "这是本局回合记错了，还是已经开了新一局？"
+                )
+                return {
+                    "status": "round_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
+                    "rules": {"priority": "clarify", "question": question},
+                }
+
             if "purchase" in snapshot.get("chase", {}):
                 purchase_status = match.record_chase_purchase(snapshot, source, observed_at)
                 if purchase_status in ("recorded", "new_round"):
@@ -141,17 +150,11 @@ class MatchCoach:
                 snapshot, source, observed_at,
                 confirm_augment_round=focus == "augment_observation", preserve_board=preserve_board,
             ):
-                if source == "player":
-                    return {
-                        "status": "round_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
-                        "rules": {
-                            "priority": "clarify",
-                            "question": "这是本局回合记错了，还是已经开了新一局？",
-                        },
-                    }
                 return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
             elif snapshot and not example:
                 session.match_revision += 1
+            if resolving_round:
+                session.clear_match_confirmation()
             if source != "screen" and snapshot.get("star_updates") and purchase_status not in ("already_recorded", "recount"):
                 star_question = match.update_stars(snapshot["star_updates"], now)
             elif purchase_status == "recount" and snapshot.get("star_updates"):
