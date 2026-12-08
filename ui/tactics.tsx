@@ -10,8 +10,15 @@ type Lineup = {
   name: string
   lineup_id: string
   units: string[]
-  carries: { hero: string; items: string[] }[]
-  fit?: { matching_units: string[]; ready_items?: string[]; craftable_items?: { item: string }[] }
+  carries: { hero: string; form?: string; items: string[] }[]
+  fit?: {
+    matching_units: string[]
+    carry?: string
+    carry_form?: string
+    equipped_items?: string[]
+    ready_items?: string[]
+    craftable_items?: { item: string }[]
+  }
   early_game?: string
   leveling?: string
   positioning?: string
@@ -179,6 +186,7 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
 
 function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate }) {
   const fit = lineup.fit
+  const matchedCarry = [fit?.carry_form, fit?.carry].filter(Boolean).join(" ")
   return (
     <Card>
       <Stack gap={8}>
@@ -187,19 +195,25 @@ function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate }) {
         {fit && fit.matching_units.length > 0 && (
           <Text>{t("tactics.inHand", { units: fit.matching_units.join(" · ") })}</Text>
         )}
+        {fit?.equipped_items && fit.equipped_items.length > 0 && (
+          <Text>{t("tactics.lineupEquipped", { hero: matchedCarry, items: fit.equipped_items.join(" · ") })}</Text>
+        )}
         {fit?.ready_items && fit.ready_items.length > 0 && (
           <Text>{t("tactics.haveItems", { items: fit.ready_items.join(" · ") })}</Text>
         )}
         {fit?.craftable_items && fit.craftable_items.length > 0 && (
           <Text>{t("tactics.craftItems", { items: fit.craftable_items.map(({ item }) => item).join(" · ") })}</Text>
         )}
-        {lineup.carries.map((carry) => (
-          <Text key={carry.hero}>
-            {carry.items.length
-              ? t("tactics.carryItems", { hero: carry.hero, items: carry.items.join(" · ") })
-              : t("tactics.carry", { hero: carry.hero })}
-          </Text>
-        ))}
+        {lineup.carries.map((carry) => {
+          const hero = [carry.form, carry.hero].filter(Boolean).join(" ")
+          return (
+            <Text key={hero}>
+              {carry.items.length
+                ? t("tactics.carryItems", { hero, items: carry.items.join(" · ") })
+                : t("tactics.carry", { hero })}
+            </Text>
+          )
+        })}
         {(["early_game", "leveling", "positioning", "augments"] as const).map((part) => (
           lineup[part] && <Text key={part}>{t(`tactics.${part}`, { detail: lineup[part] })}</Text>
         ))}

@@ -41,6 +41,35 @@ def name_key_for(season: Season | None) -> NameKey:
     return partial(canonical_name, aliases=aliases) if aliases else canonical_name
 
 
+def champion_traits(roster: dict, affiliations: dict) -> dict[str, list[str]]:
+    return {
+        hero_id: [
+            name for trait_id in f"{row.get('species', '')}|{row.get('class', '')}".split("|")
+            if (name := clean(affiliations.get(trait_id, {}).get("name")))
+        ]
+        for hero_id, row in roster.items()
+    }
+
+
+def matching_forms(name: str, form: str, roster: dict, traits: dict, name_key: NameKey) -> dict[str, str]:
+    key_name = name_key(name)
+    keys = [key for key, row in roster.items() if name_key(clean(row["name"])) == key_name]
+    if len(keys) == 1:
+        return {keys[0]: ""}
+    if keys:
+        shared = set.intersection(*(set(traits[key]) for key in keys))
+        matches = {}
+        for key in keys:
+            distinguishing_traits = [trait for trait in traits[key] if trait not in shared]
+            if not form or any(normalize(trait) == normalize(form) for trait in distinguishing_traits):
+                matches[key] = distinguishing_traits[0] if distinguishing_traits else ""
+        return matches
+    return {
+        key: trait for key, row in roster.items() for trait in traits[key]
+        if normalize(trait + clean(row["name"])) == key_name and (not form or normalize(trait) == normalize(form))
+    }
+
+
 def catalogue_cost(row: dict) -> int:
     """Read the catalogue's cost tier from a one-star row."""
     # S20 19.19.1 lists 娑娜, 洛, 纳什男爵 and 史密奇 with sellPrice=7 and price=5.

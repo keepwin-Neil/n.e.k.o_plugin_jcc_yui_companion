@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from .catalogue import clean
-from .catalogue_entries import NameKey, canonical_name, equipment_recipe, normalize
+from .catalogue_entries import NameKey, canonical_name, equipment_recipe
 from .lineups import lineup_detail
 from .season_rules import GUIDE_ROOT
 
@@ -241,25 +241,6 @@ def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_uti
     if guide_count:
         reasons.append(f"{guide_count}篇同版本攻略给这名弈子推荐了这件")
     return score, reasons[:4], guide_count
-
-
-def matching_forms(name: str, form: str, roster: dict, traits: dict, name_key: NameKey) -> dict[str, str]:
-    key_name = name_key(name)
-    keys = [key for key, row in roster.items() if name_key(row["name"]) == key_name]
-    if len(keys) == 1:
-        return {keys[0]: ""}
-    if keys:
-        shared = set.intersection(*(set(traits[key]) for key in keys))
-        matches = {}
-        for key in keys:
-            distinguishing_traits = [trait for trait in traits[key] if trait not in shared]
-            if not form or any(normalize(trait) == normalize(form) for trait in distinguishing_traits):
-                matches[key] = distinguishing_traits[0] if distinguishing_traits else ""
-        return matches
-    return {
-        key: trait for key, row in roster.items() for trait in traits[key]
-        if normalize(trait + row["name"]) == key_name and (not form or normalize(trait) == normalize(form))
-    }
 
 
 def item_supply(item: Item, inventory: Counter, components: Counter,

@@ -21,6 +21,7 @@ COACH_GUIDE = (
     "有需要时简短说什么时候重判断。"
     "把 rules 里的估计当作运营建议，用 facts 说已知事实。"
     "资料不足时只问最会改变决策的一个问题。推荐阵容时检查已有弈子、已完成装备和散件的匹配原因。"
+    "阵容 fit 的 equipped_items 已穿在这位主 C 身上，ready_items 是手里的空闲成装。主 C 有 carry_form 时保留形态。"
     "rules.priority 是 confirm_number 时，先问 rules.question，等玩家确认后再给操作建议。"
     "number_conflicts 里的读数只在向玩家确认时引用。"
     "商店已有升星牌时，优先使用 rules 给出的购买或替补建议；买完或刷新后只用本轮更新的商店信息。"

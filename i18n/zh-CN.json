@@ -97,6 +97,7 @@
   "tactics.lineupStatus.updated": "查询时局面有变，可以用当前信息再推荐一次。",
   "tactics.roster": "阵容 · {units}",
   "tactics.inHand": "已在手 · {units}",
+  "tactics.lineupEquipped": "{hero} 已穿 · {items}",
   "tactics.haveItems": "手上已有 · {items}",
   "tactics.craftItems": "现有散件可合 · {items}",
   "tactics.carryItems": "主 C {hero} · {items}",

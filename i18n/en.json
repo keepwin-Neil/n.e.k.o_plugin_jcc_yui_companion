@@ -97,6 +97,7 @@
   "tactics.lineupStatus.updated": "Your match changed during the lookup. Run it again for your current board.",
   "tactics.roster": "Lineup · {units}",
   "tactics.inHand": "Already in hand · {units}",
+  "tactics.lineupEquipped": "Equipped on {hero} · {items}",
   "tactics.haveItems": "Items in hand · {items}",
   "tactics.craftItems": "Can craft · {items}",
   "tactics.carryItems": "Carry {hero} · {items}",

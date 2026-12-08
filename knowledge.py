@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from .catalogue import WEBSITE, OfficialCatalogue, Season, clean
 from .catalogue_entries import (
@@ -17,7 +18,7 @@ from .catalogue_entries import (
 )
 from .catalogue_entries import augment_name_key as augment_name_key
 from .catalogue_entries import canonical_name as canonical_name
-from .lineups import fit_lineups, lineup_records
+from .lineups import LineupRecord, fit_lineups, lineup_records
 from .season_rules import rules_for
 
 CATEGORY_RESOURCES = {
@@ -153,11 +154,12 @@ def trait_details(row: dict, per_tier: dict[int, str]) -> dict:
 
 
 def reference_records(category: str, data: dict[str, dict], season: Season, stars: int | None,
-                      requested_tier: int | None = None) -> list[Record]:
+                      requested_tier: int | None = None) -> Sequence[Record]:
     if category == "hero":
         return hero_records(data["herourl"], data["raceurl"] | data["joburl"], season, stars)
     if category == "lineup":
-        return lineup_records(data["lineup"], data["herourl"], data["equipurl"], season)
+        affiliations = data.get("raceurl", {}) | data.get("joburl", {})
+        return lineup_records(data["lineup"], data["herourl"], data["equipurl"], season, affiliations=affiliations)
 
     records = []
     aliases = rules_for(season).aliases if category == "equipment" else {}
@@ -206,6 +208,8 @@ class OfficialKnowledge(OfficialCatalogue):
         resources = [resource for group in categories for resource in CATEGORY_RESOURCES[group]]
         if "trait" in categories:
             resources.append("traiturl")
+        if "lineup" in categories:
+            resources.extend(("raceurl", "joburl"))
         season, data, result = await self.tables(resources)
         if season is None:
             return result
@@ -224,7 +228,12 @@ class OfficialKnowledge(OfficialCatalogue):
         if category == "lineup":
             result["basis"] = "金铲铲官网刊载的阵容攻略"
             if board is not None:
-                options = fit_lineups(records, data["equipurl"], board, name_key=name_key_for(season))
+                options = fit_lineups(
+                    [record for record in records if isinstance(record, LineupRecord)],
+                    data["equipurl"], board, heroes=data["herourl"],
+                    affiliations=data.get("raceurl", {}) | data.get("joburl", {}),
+                    name_key=name_key_for(season),
+                )
                 return {**result, "options": options, "status": "ok" if options else "not_found"}
             if not names:
                 entries = [record.result() for record in records[:3]]

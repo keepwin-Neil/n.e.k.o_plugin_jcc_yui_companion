@@ -6,14 +6,13 @@ from collections import Counter
 from functools import partial
 
 from .augments import existing_skill_crit, resolve_option
-from .catalogue_entries import NameKey, canonical_name, name_key_for
+from .catalogue_entries import NameKey, canonical_name, champion_traits, matching_forms, name_key_for
 from .equipment_rules import (
     NORMAL,
     champion_profile,
     find_item,
     gear_items,
     loadouts,
-    matching_forms,
     occupied_slots,
     suggestion,
 )
@@ -124,12 +123,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
     score_item = partial(suggestion, name_key=name_key, mana_items=rules_for(season).mana_items)
     roster = catalogue_roster(data["herourl"])
     guides = loadouts(data.get("lineup", {}), by_id)
-    traits = data.get("raceurl", {}) | data.get("joburl", {})
-    forms = {
-        key: [name for val in f"{row.get('species', '')}|{row.get('class', '')}".split("|")
-              if (name := clean(traits.get(val, {}).get("name")))]
-        for key, row in roster.items()
-    }
+    forms = champion_traits(roster, data.get("raceurl", {}) | data.get("joburl", {}))
     info = {
         "equipment_source_url": season.urls["equipurl"], "hero_source_url": season.urls["herourl"],
         "lineup_source_url": season.urls.get("lineup") if "lineup" in data else None,

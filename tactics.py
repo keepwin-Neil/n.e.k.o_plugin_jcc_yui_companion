@@ -16,7 +16,7 @@ if TYPE_CHECKING:
     from .reference_queries import ReferenceQueries
 
 LINEUP_MODES = ("fit", "browse")
-LINEUP_FACTS = ("board", "bench", "units", "pairs", "items", "components", "targets")
+LINEUP_FACTS = ("board", "bench", "units", "pairs", "items", "components", "targets", "carry_items")
 EQUIPMENT_INPUTS = ("board", "bench", "units", "items", "components", "targets", "carry_items", "augment_picks")
 EQUIPMENT_RESULT_FIELDS = ("status", "version", "stale", "actions", "comparisons", "builds", "unmatched_items")
 
