@@ -13,6 +13,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from html import unescape
+from itertools import count
 from typing import Any
 
 from .prompts import CATALOGUE_GUIDE
@@ -74,6 +75,8 @@ class CacheEntry:
     payload: Any
     expires: float
     checked_at: str
+    # A successful download can change effects while the published patch stays the same.
+    revision: int
 
 
 def read_season(config: str, versions: Any) -> Season:
@@ -157,6 +160,7 @@ class OfficialCatalogue:
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._cache: dict[str, CacheEntry] = {}
         self._retry_after: dict[str, float] = {}
+        self._revisions = count(1)
 
     def cached_season(self) -> Season | None:
         entry = self._cache.get("season")
@@ -178,6 +182,7 @@ class OfficialCatalogue:
             "status": "stale" if stale else "current",
             "version": season.version,
             "checked_at": entry.checked_at,
+            "revision": entry.revision,
         }
 
     def season_status(self) -> dict | None:
@@ -239,12 +244,13 @@ class OfficialCatalogue:
                 payload=payload,
                 expires=time.monotonic() + REFRESH_SECONDS,
                 checked_at=datetime.now(CHINA_TIME).isoformat(timespec="minutes"),
+                revision=next(self._revisions),
             )
             self._cache[key] = entry
             self._retry_after.pop(key, None)
             return entry, False
 
-    async def tables(self, resources: Iterable[str]) -> tuple[Season | None, dict, dict]:
+    async def tables(self, resources: Iterable[str], *, include_revisions: bool = False) -> tuple[Season | None, dict, dict]:
         """Get the requested tables for a single confirmed season version."""
         try:
             entry, stale = await self._get("season", self._load_season)
@@ -273,6 +279,7 @@ class OfficialCatalogue:
             return_exceptions=True,
         )
         data = {}
+        revisions: dict[str, int] = {}
         for resource, response in zip(resources, responses):
             if isinstance(response, BaseException):
                 if isinstance(response, SourceUnavailable):
@@ -281,4 +288,7 @@ class OfficialCatalogue:
             table, reused_old_data = response
             data[resource] = table.payload
             result["stale"] |= reused_old_data
+            revisions[resource] = table.revision
+        if include_revisions:
+            result["table_revisions"] = revisions
         return season, data, result

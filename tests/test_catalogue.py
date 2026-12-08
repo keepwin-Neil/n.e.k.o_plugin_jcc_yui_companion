@@ -1,6 +1,7 @@
 import asyncio
 import json
 from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue
@@ -143,7 +144,10 @@ def test_automatic_equipment_refresh_reuses_cache_then_exposes_new_effect(monkey
     async def check():
         nonlocal effect, broken
         client = catalogue.OfficialCatalogue()
-        panel = SimpleNamespace(references=SimpleNamespace(catalogue=client))
+        panel = SimpleNamespace(
+            references=SimpleNamespace(catalogue=client),
+            tactics=SimpleNamespace(refresh_equipment=AsyncMock()),
+        )
         assert client.resource_status("equipurl") == {"status": "checking"}
         await YuiJccCompanion.refresh_equipment_catalogue(panel)
         assert client.resource_status("equipurl")["status"] == "current"

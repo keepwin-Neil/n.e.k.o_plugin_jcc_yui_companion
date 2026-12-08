@@ -186,7 +186,7 @@ class ReferenceQueries:
             ]
         return reference
 
-    async def equipment_reference(self, facts: dict, request: dict) -> tuple[dict, dict]:
+    async def equipment_reference(self, facts: dict, request: dict, *, include_revisions: bool = False) -> tuple[dict, dict]:
         if mode := request.get("other_mode"):
             message = f"{mode}的弈子与装备资料还待核对。"
             return {"status": "unknown", "mode": mode}, {"priority": "equipment_reference", "next": message}
@@ -197,7 +197,7 @@ class ReferenceQueries:
         resources = (*EQUIPMENT_TABLES, "hexurl") if facts.get("augment_picks") else EQUIPMENT_TABLES
         try:
             async with asyncio.timeout(10):
-                season, data, reference = await self.catalogue.tables(resources)
+                season, data, reference = await self.catalogue.tables(resources, include_revisions=include_revisions)
         except TimeoutError:
             season, data, reference = None, {}, {}
         reference.pop("answer_guide", None)

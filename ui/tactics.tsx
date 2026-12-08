@@ -117,6 +117,8 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
           </ActionButton>
         </Inline>
         {result?.status === "updated" && <Text>{t("tactics.equipmentUpdated")}</Text>}
+        {result?.status === "catalogue_refreshing" && <Text>{t("tactics.equipmentRefreshing")}</Text>}
+        {result?.status === "catalogue_unavailable" && <Text>{t("tactics.equipmentUnavailable")}</Text>}
         {result?.stale && <Alert tone="warning" message={t("tactics.equipmentCache")} />}
         {result?.version && <Text>{t("tactics.equipmentVersion", { version: result.version })}</Text>}
         {result?.advice && <Text>{result.advice}</Text>}

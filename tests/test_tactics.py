@@ -1,7 +1,10 @@
 import asyncio
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
@@ -87,6 +90,81 @@ def test_equipment_panel_checks_the_reported_carry_slots_and_unknown_comparison_
         assert comparison["free_slots"] == 0 and not comparison["wearable"]
         assert equipment["unmatched_items"] == ["没识别的装备"]
         assert not equipment.get("actions")
+
+    asyncio.run(check())
+
+
+def test_open_equipment_result_tracks_the_automatic_catalogue_refresh(monkeypatch):
+    clock = SimpleNamespace(now=1.0)
+    monkeypatch.setattr(catalogue, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    session = CompanionSession(Mock())
+    references = ReferenceQueries(session)
+    client = references.catalogue
+    tactics = TacticsPanel(session, references)
+    plugin = SimpleNamespace(references=references, tactics=tactics)
+    equipment_effect = "提供 10 点攻击力"
+    failing = False
+    season = Season("测试赛季", "19", "S20", "1.0", "", {
+        "herourl": "https://example.invalid/hero", "equipurl": "https://example.invalid/equip",
+    })
+    load_season = AsyncMock(return_value=season)
+    monkeypatch.setattr(client, "_load_season", load_season)
+
+    async def load_rows(_season, resource, _url):
+        if resource == "herourl":
+            return {"101": {"name": "测试弈子", "heroType": 0, "showHeroTag": 1, "price": 1}}
+        assert resource == "equipurl"
+        if failing:
+            raise catalogue.SourceUnavailable("simulated outage")
+        return {"1": {"name": "测试装备", "type": "成型装备", "desc": equipment_effect}}
+
+    monkeypatch.setattr(client, "_load_rows", load_rows)
+    equipment_reference = AsyncMock(wraps=references.equipment_reference)
+    monkeypatch.setattr(references, "equipment_reference", equipment_reference)
+
+    async def check():
+        nonlocal equipment_effect, failing
+
+        assert (await tactics.load_equipment({"champion": "测试弈子", "options": ["测试装备"]}))["status"] == "ok"
+        state = tactics.state()["equipment"]
+        assert state["comparisons"][0]["effect"] == "提供 10 点攻击力"
+        assert not state["stale"]
+        await YuiJccCompanion.refresh_equipment_catalogue(plugin)
+        assert equipment_reference.await_count == 1
+
+        clock.now += catalogue.REFRESH_SECONDS + 1
+        failing = True
+        await YuiJccCompanion.refresh_equipment_catalogue(plugin)
+        state = tactics.state()["equipment"]
+        assert state["comparisons"][0]["effect"] == "提供 10 点攻击力"
+        assert state["stale"]
+        assert equipment_reference.await_count == 1
+
+        clock.now += catalogue.RETRY_SECONDS + 1
+        failing = False
+        equipment_effect = "提供 20 点攻击力"
+        await YuiJccCompanion.refresh_equipment_catalogue(plugin)
+        state = tactics.state()["equipment"]
+        assert state["comparisons"][0]["effect"] == "提供 20 点攻击力"
+        assert not state["stale"]
+        await YuiJccCompanion.refresh_equipment_catalogue(plugin)
+        assert equipment_reference.await_count == 2
+
+        clock.now += catalogue.REFRESH_SECONDS + 1
+        load_season.return_value = replace(season, version="1.1")
+        failing = True
+        await YuiJccCompanion.refresh_equipment_catalogue(plugin)
+        assert tactics.state()["equipment"] == {"status": "catalogue_unavailable"}
+        assert equipment_reference.await_count == 2
+        clock.now += catalogue.RETRY_SECONDS + 1
+        failing = False
+        equipment_effect = "提供 30 点攻击力"
+        await YuiJccCompanion.refresh_equipment_catalogue(plugin)
+        state = tactics.state()["equipment"]
+        assert state["version"] == "1.1"
+        assert state["comparisons"][0]["effect"] == "提供 30 点攻击力"
+        assert not state["stale"]
+        session.host.push_message.assert_not_called()
 
     asyncio.run(check())
 

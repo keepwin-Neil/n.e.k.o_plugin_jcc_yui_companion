@@ -63,6 +63,7 @@ class YuiJccCompanion(NekoPluginBase):
     @timer_interval(id="refresh_equipment_catalogue", seconds=15)
     async def refresh_equipment_catalogue(self, **_):
         await self.references.catalogue.tables(("equipurl",))
+        await self.tactics.refresh_equipment()
 
     @ui.context(id="companion_state")
     async def companion_state(self):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from .equipment import clean_request
@@ -28,16 +29,50 @@ def equipment_facts(facts: dict) -> dict:
     return {key: facts[key] for key in EQUIPMENT_INPUTS if key in facts}
 
 
+@dataclass(frozen=True)
+class EquipmentView:
+    result: dict
+    request: dict
+    generation: int
+    inputs: dict
+    table_revision: int | None
+
+
 class TacticsPanel:
     def __init__(self, session: CompanionSession, references: ReferenceQueries):
         self.session = session
         self.references = references
         self.lineups: dict | None = None
-        self.equipment: dict | None = None
         self._fit_basis: tuple[int, dict] | None = None
-        self._equipment_basis: tuple[int, dict] | None = None
+        self._equipment: EquipmentView | None = None
         self._query_number = 0
         self._equip_query_number = 0
+        self._equipment_loading = False
+
+    def _equipment_for_match(self, facts: dict) -> EquipmentView | None:
+        view = self._equipment
+        if view is None:
+            return None
+        if view.generation != self.session.match_generation:
+            self._equipment = None
+            return None
+        if self.session.match_needs_confirmation or view.inputs != equipment_facts(facts):
+            return None
+        return view
+
+    def _equipment_state(self, facts: dict) -> dict | None:
+        view = self._equipment_for_match(facts)
+        if view is None:
+            return None
+        if view.table_revision is None:
+            return view.result
+        table = self.references.catalogue.resource_status("equipurl")
+        if table.get("revision") != view.table_revision:
+            status = "catalogue_unavailable" if table["status"] == "unavailable" else "catalogue_refreshing"
+            return {"status": status}
+        if table["status"] != "current":
+            return {**view.result, "stale": True}
+        return view.result
 
     def state(self) -> dict:
         session = self.session
@@ -51,9 +86,6 @@ class TacticsPanel:
                 checking_match or (self._fit_basis and self._fit_basis != (generation, board))
             ):
                 lineup = None
-            equipment = self.equipment
-            if checking_match or (self._equipment_basis and self._equipment_basis != (generation, equipment_facts(facts))):
-                equipment = None
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
             return {
@@ -67,7 +99,7 @@ class TacticsPanel:
                 "advice_round": latest.get("round"),
                 "advice": latest.get("advice", [])[-3:],
                 "lineups": lineup,
-                "equipment": equipment,
+                "equipment": self._equipment_state(facts),
                 "reaction": session.reaction.view() if session.reaction and not checking_match else None,
             }
 
@@ -121,10 +153,16 @@ class TacticsPanel:
                 return {"status": "match_confirmation"}
             self._equip_query_number += 1
             query_number = self._equip_query_number
+            self._equipment_loading = True
             generation = session.match_generation
             facts, _ = session.match.view(time.monotonic())
             inputs = equipment_facts(facts)
-        result, rules = await self.references.equipment_reference(inputs, request)
+        try:
+            result, rules = await self.references.equipment_reference(inputs, request, include_revisions=True)
+        finally:
+            with session.lock:
+                if self._equip_query_number == query_number:
+                    self._equipment_loading = False
         equipment = {
             **{key: result[key] for key in EQUIPMENT_RESULT_FIELDS if key in result},
             "advice": rules.get("next"),
@@ -134,14 +172,34 @@ class TacticsPanel:
         with session.lock:
             if self._equip_query_number != query_number:
                 return {"status": "superseded"}
-            latest, _ = session.match.view(time.monotonic())
-            if generation != session.match_generation or inputs != equipment_facts(latest):
-                self.equipment = {"status": "updated"}
-                self._equipment_basis = None
+            if generation != session.match_generation:
+                self._equipment = None
                 return {"status": "updated"}
-            self.equipment = equipment
-            self._equipment_basis = generation, inputs
+            latest, _ = session.match.view(time.monotonic())
+            latest_inputs = equipment_facts(latest)
+            if inputs != latest_inputs:
+                self._equipment = EquipmentView({"status": "updated"}, request, generation, latest_inputs, None)
+                return {"status": "updated"}
+            revision = result.get("table_revisions", {}).get("equipurl")
+            self._equipment = EquipmentView(equipment, request, generation, inputs, revision)
         return {"status": equipment.get("status", "ok")}
+
+    async def refresh_equipment(self):
+        session = self.session
+        with session.lock:
+            if self._equipment is None or self._equipment_loading:
+                return
+            facts, _ = session.match.view(time.monotonic())
+            view = self._equipment_for_match(facts)
+            if view is None:
+                return
+            table = self.references.catalogue.resource_status("equipurl")
+            if table["status"] != "current":
+                return
+            needs_refresh = view.table_revision is not None and view.table_revision != table["revision"]
+            if not needs_refresh and view.result.get("status") != "unavailable":
+                return
+        await self.load_equipment(view.request)
 
     def ask_for_reaction(self) -> bool:
         session = self.session
