@@ -4,8 +4,9 @@ from pathlib import Path
 
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion
 from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
-from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE, LookStatus
+from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_TEXT, VISION_NOTICE, LookStatus
 from plugin.plugins.jcc_yui_companion.personas import PERSONAS
+from plugin.plugins.jcc_yui_companion.reactions import OUTCOMES
 from plugin.sdk.plugin import NekoPluginBase
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,7 +18,9 @@ def test_manifest_loads_sdk_entrypoint() -> None:
     assert manifest["plugin"]["id"] == "jcc_yui_companion"
     assert manifest["plugin"]["entry"] == "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
     assert issubclass(YuiJccCompanion, NekoPluginBase)
-    assert (ROOT / manifest["plugin"]["ui"]["panel"][0]["entry"]).is_file()
+    panels = {panel["id"]: panel for panel in manifest["plugin"]["ui"]["panel"]}
+    assert set(panels) == {"main", "tactics"}
+    assert all((ROOT / panel["entry"]).is_file() for panel in panels.values())
 
 
 def test_review_permissions_and_defaults() -> None:
@@ -59,6 +62,8 @@ def test_panel_locales_cover_dynamic_statuses_and_personas() -> None:
     )
     assert english.keys() == chinese.keys()
     assert {f"look.{status.value}" for status in LookStatus} <= english.keys()
+    assert {status: chinese[f"look.{status.value}"] for status in LookStatus} == LOOK_TEXT
     assert {f"persona.{persona}.{field}" for persona in PERSONAS for field in ("label", "preview", "approach")} <= english.keys()
+    assert {f"tactics.reaction.{persona}.{outcome}" for persona in PERSONAS for outcome in OUTCOMES} <= english.keys()
     assert chinese["panel.visionNotice"] == VISION_NOTICE
     assert "third-party cloud provider" in english["panel.visionNotice"]

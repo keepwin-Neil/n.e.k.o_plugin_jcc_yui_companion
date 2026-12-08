@@ -7,11 +7,12 @@ COMPANION_ACTION_DESCRIPTION = (
     "watch=明确开启边看边聊，允许定时取图。quiet=停止看图，继续陪聊。"
     "review=局内回看刚才的建议或已发生的操作，也可查指定回合。"
     "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
+    "reaction=玩家明确报出单轮或整局胜负，填写 outcome 并回应情绪，继续陪伴。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
     "restore_mouse=恢复桌宠的鼠标点按。pass_mouse=让挡住棋盘的桌宠重新放行鼠标。"
 )
 
-COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及玩家明确说的是谁的棋盘。finish 时填写玩家说的名次或关键回合。可留空。"
+COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及玩家明确说的是谁的棋盘。finish 时可填写玩家说的名次或关键回合。"
 
 COMPANION_ROUND_DESCRIPTION = "review 时可填玩家要回看的回合，例如 4-2。问刚才的建议时省略。"
 
@@ -23,6 +24,8 @@ COMPANION_TOOL_DESCRIPTION = (
     "玩家在文字或实时语音明确说「这把切吐槽搭子」等要求时，用 action=persona 并填写对应的 persona。"
     "玩家说「切赌狗」或「开赌狗模式」时，切换到赌狗搭子（reroll）。只聊赌牌打法时用 jcc_coach。"
     "询问有哪些人设、各自偏好或会怎么判断时用 status，按 personas 的 approach 回答。"
+    "玩家说「这轮赢了」「这轮输了」「我吃鸡了」时，用 reaction 记下明确的结果。"
+    "只有明确表示要结束或复盘时才用 finish，已知整局结果可以一并填写 outcome。"
     "只做切换时不执行 start 或其他对局操作。"
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
     "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"

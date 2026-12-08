@@ -9,6 +9,7 @@ from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .personas import PERSONA_PARAMETER
 from .pool import TOOL_PARAMETERS as POOL_PARAMETERS
+from .reactions import OUTCOME_PARAMETER
 from .tool_copy import (
     AUGMENT_POOL_TOOL_DESCRIPTION,
     COACH_TOOL_DESCRIPTION,
@@ -41,7 +42,7 @@ TOOL_PARAMETERS = {
             "type": "string",
             "enum": [
                 "start", "new_match", "resume_match", "look", "watch", "quiet", "review", "finish", "stop", "status",
-                "persona", "restore_mouse", "pass_mouse",
+                "persona", "restore_mouse", "pass_mouse", "reaction",
             ],
             "description": COMPANION_ACTION_DESCRIPTION,
         },
@@ -64,6 +65,7 @@ TOOL_PARAMETERS = {
             "description": COMPANION_REVIEW_TOPIC_DESCRIPTION,
         },
         "persona": PERSONA_PARAMETER,
+        "outcome": OUTCOME_PARAMETER,
     },
     "required": ["action"],
     "additionalProperties": False,

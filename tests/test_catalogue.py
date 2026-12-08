@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from plugin.plugins.jcc_yui_companion import catalogue
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, catalogue
 
 CONFIG = "const id = 'Mode19_S20';"
 INDEX_ROW = {
@@ -114,5 +114,54 @@ def test_catalogue_panel_distinguishes_a_failed_first_download_and_recovery(monk
         _, data, _ = await client.tables(("herourl",))
         assert data["herourl"]["101"]["name"] == "测试弈子"
         assert client.season_status()["issues"] == []
+
+    asyncio.run(check())
+
+
+def test_automatic_equipment_refresh_reuses_cache_then_exposes_new_effect(monkeypatch):
+    clock = SimpleNamespace(now=1.0)
+    monkeypatch.setattr(catalogue, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    equipment_path = "/19/19.19.1-S20/equip.js"
+    equipment_url = catalogue.DATA_ROOT + equipment_path
+    calls = []
+    broken = False
+    effect = "回复 10 法力"
+
+    def download(url):
+        calls.append(url)
+        if url == catalogue.SITE_CONFIG:
+            return CONFIG
+        if url == catalogue.VERSIONS:
+            return json.dumps([{**INDEX_ROW, "equipurl": equipment_path}])
+        assert url == equipment_url
+        if broken:
+            return json.dumps({**HERO_TABLE, "data": {}})
+        return json.dumps({**HERO_TABLE, "data": {"1": {"name": "测试装备", "desc": effect}}})
+
+    monkeypatch.setattr(catalogue, "download", download)
+
+    async def check():
+        nonlocal effect, broken
+        client = catalogue.OfficialCatalogue()
+        panel = SimpleNamespace(references=SimpleNamespace(catalogue=client))
+        assert client.resource_status("equipurl") == {"status": "checking"}
+        await YuiJccCompanion.refresh_equipment_catalogue(panel)
+        assert client.resource_status("equipurl")["status"] == "current"
+        assert calls.count(equipment_url) == 1
+        effect = "回复 20 法力"
+        await YuiJccCompanion.refresh_equipment_catalogue(panel)
+        assert calls.count(equipment_url) == 1
+        clock.now += catalogue.REFRESH_SECONDS + 1
+        broken = True
+        await YuiJccCompanion.refresh_equipment_catalogue(panel)
+        assert client.resource_status("equipurl")["status"] == "stale"
+        _, cached, _ = await client.tables(("equipurl",))
+        assert cached["equipurl"]["1"]["desc"] == "回复 10 法力"
+        broken = False
+        clock.now += catalogue.RETRY_SECONDS + 1
+        await YuiJccCompanion.refresh_equipment_catalogue(panel)
+        _, fresh, _ = await client.tables(("equipurl",))
+        assert fresh["equipurl"]["1"]["desc"] == "回复 20 法力"
+        assert client.resource_status("equipurl")["status"] == "current"
 
     asyncio.run(check())

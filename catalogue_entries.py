@@ -43,6 +43,8 @@ def name_key_for(season: Season | None) -> NameKey:
 
 def catalogue_cost(row: dict) -> int:
     """Read the catalogue's cost tier from a one-star row."""
+    # S20 19.19.1 lists 娑娜, 洛, 纳什男爵 and 史密奇 with sellPrice=7 and price=5.
+    # Use the catalogue tier here. A player's observed shop price is handled separately.
     for field in ("sellPrice", "price"):
         value = clean(row.get(field))
         if value.isdecimal() and 1 <= int(value) <= 10:

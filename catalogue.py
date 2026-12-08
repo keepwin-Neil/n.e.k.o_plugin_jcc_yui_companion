@@ -28,7 +28,6 @@ MAX_DOWNLOAD = 4 * 1024 * 1024
 CHINA_TIME = timezone(timedelta(hours=8))
 
 
-
 class SourceUnavailable(Exception):
     pass
 
@@ -40,7 +39,7 @@ class RejectRedirects(urllib.request.HTTPRedirectHandler):
 
 def download(url: str) -> str:
     opener = urllib.request.build_opener(RejectRedirects())
-    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; YuiJccCompanion/0.2)"})
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (compatible; YuiJccCompanion)"})
     try:
         with opener.open(request, timeout=2.5) as response:
             data = response.read(MAX_DOWNLOAD + 1)
@@ -162,6 +161,24 @@ class OfficialCatalogue:
     def cached_season(self) -> Season | None:
         entry = self._cache.get("season")
         return entry.payload if entry and time.monotonic() < entry.expires else None
+
+    def resource_status(self, resource: str) -> dict:
+        season_entry = self._cache.get("season")
+        if season_entry is None:
+            return {"status": "unavailable" if "season" in self._retry_after else "checking"}
+        season = season_entry.payload
+        if resource not in season.urls:
+            return {"status": "unavailable", "version": season.version}
+        key = self._table_key(season, resource)
+        entry = self._cache.get(key)
+        if entry is None:
+            return {"status": "unavailable" if key in self._retry_after else "checking", "version": season.version}
+        stale = time.monotonic() >= min(season_entry.expires, entry.expires)
+        return {
+            "status": "stale" if stale else "current",
+            "version": season.version,
+            "checked_at": entry.checked_at,
+        }
 
     def season_status(self) -> dict | None:
         entry = self._cache.get("season")

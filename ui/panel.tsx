@@ -20,6 +20,7 @@ type CompanionState = {
   personas?: PersonaOption[]
   role?: string
   catalogue?: { season: string; version: string; checked_at: string; stale: boolean; issues?: CatalogueIssue[] } | null
+  equipment_catalogue?: { status: "checking" | "current" | "stale" | "unavailable"; version?: string; checked_at?: string }
 }
 
 export default function Panel(props: PluginSurfaceProps<CompanionState>) {
@@ -31,6 +32,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const changePersona = actions.find((action) => action.id === "set_companion_persona")
   const personas = state?.personas ?? []
   const currentPersona = personas.find((persona) => persona.id === state?.persona)
+  const equipment = state?.equipment_catalogue
   const mode = control ? state?.mode : undefined
   const inviteToken = mode === "idle" && answerInvitation ? state?.launch_invitation : undefined
   const active = mode === "quiet" || mode === "watching"
@@ -47,7 +49,8 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
     statusMessage = state.look_failed ? t("look.failed", { message }) : message
   }
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true || Boolean(state?.look_status)
+    mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true
+    || Boolean(state?.look_status) || equipment?.status === "checking"
   )
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
@@ -182,7 +185,13 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
               : t("panel.catalogueUnchecked")}
             </Text>
           )}
-          {control && state?.catalogue?.issues?.map((issue) => (
+          {control && equipment && (
+            <Text>{t(`panel.equipmentCatalogue.${equipment.status}`, {
+              version: equipment.version ?? "",
+              time: equipment.checked_at ? new Date(equipment.checked_at).toLocaleString() : "",
+            })}</Text>
+          )}
+          {control && state?.catalogue?.issues?.filter(({ resource }) => resource !== "equipurl").map((issue) => (
             <Text key={issue.resource}>{t(
               issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
               {

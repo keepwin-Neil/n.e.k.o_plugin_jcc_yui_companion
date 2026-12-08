@@ -34,6 +34,7 @@ from .prompts import (
     REVIEW_GUIDE,
     ROLE_GUIDE,
 )
+from .reactions import MATCH_OUTCOMES, OUTCOMES, REACTION_GUIDE, MatchReaction
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -86,6 +87,7 @@ class CompanionSession:
         self.match_launch = 0
         self.match_board_pid: int | None = None
         self.match_needs_confirmation = False
+        self.reaction: MatchReaction | None = None
         self.input_enabled = False
         self.input_game_pid: int | None = None
         self.input_issue = ""
@@ -149,6 +151,7 @@ class CompanionSession:
         self.match.clear()
         self.match_revision += 1
         self.confirm_match()
+        self.reaction = None
         self.input_notice_pids.clear()
         self.input_notice_retry_at = 0.0
 
@@ -287,7 +290,7 @@ class CompanionSession:
                 "answer_guide": self.reply_guide() + PERSONA_CHANGED_GUIDE,
             }
 
-    async def companion(self, *, action: str, details: str = "", round: str | None = None,
+    async def companion(self, *, action: str, details: str = "", round: str | None = None, outcome: str | None = None,
                         review_topic: str = "", persona: str = "", confirm_vision: bool = False,
                         from_panel: bool = False, **_):
         if action == "persona":
@@ -320,6 +323,17 @@ class CompanionSession:
                 return self.start_watching(now, new_match=from_panel and self.mode == "idle")
             if action == "look":
                 return self.request_look(details, now, from_panel=from_panel, confirmed=confirm_vision is True)
+            if action == "reaction":
+                if outcome not in OUTCOMES:
+                    return {"status": "invalid_outcome", "message": "请确认是刚打完一轮，还是已经打完整局。"}
+                if self.match_needs_confirmation:
+                    return {"status": "match_confirmation", "message": "请先确认是继续本局，还是新开一局。"}
+                match_round = self.match.view(now)[0].get("round") if outcome not in MATCH_OUTCOMES else None
+                self.reaction = MatchReaction(outcome, self.persona_id, match_round)
+                return {
+                    "status": "ok", "reaction": self.reaction.view(),
+                    "answer_guide": self.reply_guide(live=True) + REACTION_GUIDE,
+                }
             if action == "review":
                 match_round = clean_round(round)
                 if round is not None and match_round is None:
@@ -334,19 +348,27 @@ class CompanionSession:
                     "answer_guide": self.reply_guide() + REVIEW_GUIDE,
                 }
             if action in ("finish", "stop"):
+                if action == "finish" and outcome is not None and outcome not in MATCH_OUTCOMES:
+                    return {"status": "invalid_outcome", "message": "结束本局时请选择整局结果，也可以省略结果。"}
                 facts, _ = self.match.view(now)
                 review = self.match.review.entries() if action == "finish" else []
+                reaction = self.reaction
                 self.mark_launch_handled("这次陪伴已结束。")
                 self.reset_match()
                 self.set_mode("idle")
                 if action == "finish":
+                    if outcome is not None:
+                        self.reaction = MatchReaction(outcome, self.persona_id)
+                    elif reaction and reaction.outcome in MATCH_OUTCOMES:
+                        self.reaction = reaction
                     return {
                         "mode": self.mode,
                         "player_report": details,
                         "last_reported_board": facts,
                         "key_rounds": review,
                         "message": "本局陪伴已结束。从关键回合记录里挑一两轮复盘。",
-                        "answer_guide": self.reply_guide() + REVIEW_GUIDE,
+                        "answer_guide": self.reply_guide() + (REACTION_GUIDE if self.reaction else "") + REVIEW_GUIDE,
+                        **({"reaction": self.reaction.view()} if self.reaction else {}),
                     }
                 return {"mode": self.mode, "message": "金铲铲陪伴已结束。"}
             if action == "status":

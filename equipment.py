@@ -273,7 +273,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
                     if option["availability"] == "reference" or not option["wearable"] or score < 3:
                         continue
                     order = (
-                        not option.get("preview_required"), score, option["availability"] == "ready",
+                        not option.get("preview_required"), score, -len(option.get("components_used", ())),
                         champion.location == "board", champion.stars or 0,
                     )
                     if best is None or order > best[0]:

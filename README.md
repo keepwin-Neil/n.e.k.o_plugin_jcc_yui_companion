@@ -2,7 +2,7 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. The panel follows the language selected in N.E.K.O.
+**English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Board** shows match facts, matches published guides to your reported champions and items, and lets you share a win or loss with your companion. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
 **采集边界**。插件只截取已识别的前台金铲铲游戏窗口，不读取游戏进程内存，不向游戏进程注入代码，也不模拟键盘输入、鼠标点击或拖拽。使用前请核对游戏规则，反作弊判定及账号处罚风险由使用者自行承担。
 
@@ -15,6 +15,16 @@
 3. 进入游戏后可以在角色聊天里提问。要看图，点面板里的「看一眼棋盘」，在 25 秒内切回游戏。也可以在角色聊天里说「Yui，陪我打一把金铲铲」或直接请她看棋盘。
 
 用源码调试时，可在插件管理器的「开发模式」加载包含 `plugin.toml` 的 `jcc_yui_companion` 文件夹。
+
+插件启动后会自动核对官网赛季索引和装备图鉴，运行期间的成功数据约每 30 分钟重新检查一次。陪伴面板会显示装备表的版本、核对时间和缓存状态。新装备效果以官网发布为准，官网暂时不可用时会重试。
+
+## Yui 战术板
+
+在插件详情打开「Yui 战术板」。本局速览显示近期确认的回合、血量、金币和人口，以及已记住的建议。先告诉 Yui 手上的棋子、成装或散件，再点「按本局推荐」，可查看官网攻略中已有的棋子、能合的装备、主 C、过渡和站位。想在开局前找方向时，可直接点「浏览赛季攻略」。
+
+「装备适配与性价比」可沿用已报阵容和库存，也可以指定弈子、形态和最多三件装备。面板会列出适配理由、已持有成装、所需散件、装备格和装备效果。适配收益相同时，优先省散件的方案。
+
+「气氛组」按当前人设回应一轮或整局的胜负。你可以点战术板的胜负按钮，也可以在角色聊天说「这轮赢了」「这轮输了」或「我吃鸡了」。面板内的回应即时显示，想听角色用会话里的音色再接一句，可以点「请 YUI 接一句」。语音播放沿用猫娘计划的会话设置。
 
 ## 角色和说话节奏
 

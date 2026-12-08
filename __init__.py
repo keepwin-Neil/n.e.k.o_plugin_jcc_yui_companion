@@ -11,16 +11,20 @@ from plugin.sdk.plugin import (
     neko_plugin,
     plugin_entry,
     timer_interval,
+    tr,
     ui,
 )
 
 from .coach import MatchCoach
 from .companion import CompanionSession
 from .desktop_input import GameInputMonitor
+from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
+from .reactions import OUTCOME_PARAMETER
 from .reference_queries import ReferenceQueries
+from .tactics import LINEUP_MODES, TacticsPanel
 from .tool_registration import register_tools
 
 PANEL_ACTIONS = ("start", "look", "watch", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
@@ -33,6 +37,7 @@ class YuiJccCompanion(NekoPluginBase):
         self.session = CompanionSession(self)
         self.references = ReferenceQueries(self.session)
         self.match_coach = MatchCoach(self.session, self.references, self.logger)
+        self.tactics = TacticsPanel(self.session, self.references)
         self.observation = BoardObservation(self, self.session)
         self.game_input = GameInputMonitor(self.session, self.logger)
 
@@ -55,11 +60,79 @@ class YuiJccCompanion(NekoPluginBase):
     async def observe_board(self, **_):
         await self.observation.observe_board()
 
+    @timer_interval(id="refresh_equipment_catalogue", seconds=15)
+    async def refresh_equipment_catalogue(self, **_):
+        await self.references.catalogue.tables(("equipurl",))
+
     @ui.context(id="companion_state")
     async def companion_state(self):
         status = await self.session.companion(action="status")
         status["catalogue"] = self.references.catalogue.season_status()
+        status["equipment_catalogue"] = self.references.catalogue.resource_status("equipurl")
         return status
+
+    @ui.context(id="tactics_state")
+    async def tactics_state(self):
+        return self.tactics.state()
+
+    @ui.action(label=tr("tactics.lineups", default="Lineups"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_lineups",
+        input_schema={
+            "type": "object",
+            "properties": {"mode": {"type": "string", "enum": list(LINEUP_MODES)}},
+            "required": ["mode"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_lineups(self, mode: str, **_):
+        if mode not in LINEUP_MODES:
+            return Err(SdkError("请选择按本局推荐或浏览攻略。"))
+        return Ok(await self.tactics.load_lineups(mode))
+
+    @ui.action(label=tr("tactics.equipment", default="Equipment fit"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_equipment",
+        input_schema={
+            "type": "object",
+            "properties": {
+                key: EQUIPMENT_REQUEST_SCHEMA["properties"][key] for key in ("champion", "form", "options")
+            },
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_equipment(self, champion: str = "", form: str = "", options: list | None = None, **_):
+        result = await self.tactics.load_equipment({"champion": champion, "form": form, "options": options})
+        if result["status"] == "match_confirmation":
+            return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.report", default="Report outcome"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_reaction",
+        input_schema={
+            "type": "object",
+            "properties": {"outcome": OUTCOME_PARAMETER},
+            "required": ["outcome"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_reaction(self, outcome: str, **_):
+        result = await self.session.companion(action="reaction", outcome=outcome)
+        return Ok({"reaction": result["reaction"]}) if result["status"] == "ok" else Err(SdkError(result["message"]))
+
+    @ui.action(label=tr("tactics.ask", default="Ask the companion to react"))
+    @plugin_entry(id="tactics_ask_reaction", input_schema={"type": "object", "additionalProperties": False}, persist=False, timeout=5)
+    async def tactics_ask_reaction(self, **_):
+        if not self.tactics.ask_for_reaction():
+            return Err(SdkError("这次没有把结果送到角色聊天，可以稍后再试。"))
+        return Ok({"submitted": True})
 
     @ui.action(label="切换陪伴状态", refresh_context=True)
     @plugin_entry(
