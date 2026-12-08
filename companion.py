@@ -14,28 +14,23 @@ from plugin.sdk.plugin import Err, Ok, SdkError
 
 from .capture import normalize_executable
 from .invitation import GameLaunch, LaunchInvitation
+from .look_feedback import LOOK_FAILED, LOOK_TEXT, LOOK_WINDOW_SECONDS, VISION_NOTICE, LookStatus
 from .match_input import clean_round
 from .match_state import MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
-from .recap import ANSWER_GUIDE as REVIEW_GUIDE
+from .prompts import (
+    LIVE_REPLY_GUIDE,
+    PERSONA_CHANGED_GUIDE,
+    PERSONA_REPLY_GUIDE,
+    QUIET_REPLY_GUIDE,
+    REVIEW_GUIDE,
+    ROLE_GUIDE,
+)
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
 
-LOOK_WINDOW_SECONDS = 25
 WATCH_DURATION_SECONDS = 90 * 60
-WINDOW_HELP = "请在发出请求后切回金铲铲游戏窗口。持续识别失败时，可以在插件设置填写游戏程序的完整路径。"
-MOUSE_BUSY_HELP = "取图时鼠标还按着。松手后可以再点一次「看一眼棋盘」。"
-LOOK_STATUS_MESSAGES = {
-    WINDOW_HELP: f"请在发出请求后 {LOOK_WINDOW_SECONDS} 秒内切回金铲铲窗口。",
-    MOUSE_BUSY_HELP: "等你松开鼠标后继续看图。",
-}
-LOOK_FAILED = "这次没有拿到画面。"
-ROLE_GUIDE = "沿用这段会话的角色人设、称呼和说话习惯。用自己的话表达建议，保留会影响行动的条件和数值。"
-LIVE_REPLY_GUIDE = (
-    "局内先用一句话说最值得做的动作，必要时补一句理由。"
-    "有决定性的未知信息时只问一项。玩家想细聊时再展开。"
-)
 INVITE_SETTING = "companion.invite_on_launch"
 PERSONA_SETTING = "companion.persona"
 
@@ -44,7 +39,7 @@ PERSONA_SETTING = "companion.persona"
 class LookRequest:
     question: str
     expires_at: float
-    problem: str = WINDOW_HELP
+    status: LookStatus = LookStatus.WINDOW
 
 
 @dataclass(frozen=True)
@@ -66,7 +61,8 @@ class CompanionSession:
         self.lock = Lock()
         self.mode = "idle"
         self.pending_look: LookRequest | None = None
-        self.look_feedback = ""
+        self.look_result: LookStatus | None = None
+        self.watch_started = False
         self.watch_until = 0.0
         self.next_watch = 0.0
         self.last_frame: bytes | None = None
@@ -76,6 +72,7 @@ class CompanionSession:
         self.match_revision = 0
         self.screen_observation: ScreenObservation | None = None
         self.input_game_pid: int | None = None
+        self.input_issue = ""
         self.input_notice_pids: set[int] = set()
         self.input_notice_retry_at = 0.0
         self.invite_on_launch = True
@@ -110,10 +107,7 @@ class CompanionSession:
         if persona is None:
             persona = PERSONAS[self.persona_id]
         if persona.guidance:
-            guide += (
-                f"这次金铲铲陪玩采用「{persona.label}」语气。{persona.guidance}"
-                "回合、数值和建议的依据按本次工具结果。该问确认问题时直接问，玩笑最多一句，措辞随局势变化。"
-            )
+            guide += PERSONA_REPLY_GUIDE.format(label=persona.label, guidance=persona.guidance)
         return guide
 
     def set_mode(self, mode: str):
@@ -122,7 +116,7 @@ class CompanionSession:
         self.mode = mode
         self.watch_revision += 1
         self.pending_look = None
-        self.look_feedback = ""
+        self.look_result = None
         self.last_frame = None
         self.watch_until = 0.0
         self.next_watch = 0.0
@@ -141,7 +135,7 @@ class CompanionSession:
         return {
             "mode": self.mode,
             "message": PERSONAS[self.persona_id].welcome,
-            "answer_guide": self.reply_guide() + "简短回应，等玩家开口再聊操作。",
+            "answer_guide": self.reply_guide() + QUIET_REPLY_GUIDE,
         }
 
     def start_watching(self, now: float, *, new_match: bool = False) -> dict:
@@ -152,10 +146,11 @@ class CompanionSession:
                 self.reset_match()
             self.set_mode("watching")
             self.watch_until = now + WATCH_DURATION_SECONDS
-        return {
-            "mode": self.mode,
-            "message": f"边看边聊已开启。切回游戏后我会看一眼，有变化时两次点评至少间隔 {self.watch_interval} 秒。",
-        }
+        message = f"边看边聊已开启。切回游戏后我会看一眼，有变化时两次点评至少间隔 {self.watch_interval} 秒。"
+        if not self.watch_started:
+            self.watch_started = True
+            message += VISION_NOTICE
+        return {"mode": self.mode, "message": message}
 
     def _capture_problem(self) -> str:
         if sys.platform != "win32":
@@ -207,7 +202,7 @@ class CompanionSession:
                 "status": "ok",
                 "persona": persona,
                 "message": f"陪玩已切换为「{label}」。",
-                "answer_guide": self.reply_guide() + "简短确认切换，接着聊玩家的问题。",
+                "answer_guide": self.reply_guide() + PERSONA_CHANGED_GUIDE,
             }
 
     async def companion(self, *, action: str, details: str = "", round: str | None = None,
@@ -237,7 +232,7 @@ class CompanionSession:
                 self.mark_launch_handled("已开始处理看图请求。")
                 self.watch_revision += 1
                 self.pending_look = LookRequest(details, now + LOOK_WINDOW_SECONDS)
-                self.look_feedback = ""
+                self.look_result = None
                 self.screen_observation = None
                 self.host.logger.info("金铲铲看图收到主动请求")
                 return {"status": "waiting_for_window", "message": "切回游戏，我抓到画面就回答你。"}
@@ -284,6 +279,7 @@ class CompanionSession:
                         for key, persona in PERSONAS.items()
                     ],
                     "invite_on_launch": self.invite_on_launch,
+                    "watch_started": self.watch_started,
                 }
                 invitation = self.invitation
                 if (
@@ -293,12 +289,14 @@ class CompanionSession:
                     result["launch_invitation"] = invitation.token
                 if self.input_game_pid is not None and (self.mode != "idle" or pending):
                     result["mouse_passthrough"] = True
-                if pending:
-                    result["look_feedback"] = LOOK_STATUS_MESSAGES.get(pending.problem, pending.problem)
-                elif self.pending_look:
-                    result["look_feedback"] = LOOK_FAILED + self.pending_look.problem
-                elif self.look_feedback:
-                    result["look_feedback"] = self.look_feedback
+                if self.input_issue:
+                    result["mouse_passthrough_issue"] = self.input_issue
+                look_status = self.pending_look.status if self.pending_look else self.look_result
+                if look_status is not None:
+                    failed = pending is None and look_status != LookStatus.SENT
+                    result["look_status"] = look_status.value
+                    result["look_failed"] = failed
+                    result["look_feedback"] = (LOOK_FAILED if failed else "") + LOOK_TEXT[look_status].format(role=self.role)
                 return result
 
         return {"status": "unknown_action", "message": "请选一种金铲铲陪伴操作。"}

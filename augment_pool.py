@@ -88,22 +88,6 @@ TOOL_PARAMETERS = {
     },
     "additionalProperties": False,
 }
-ANSWER_GUIDE = (
-    "用当前角色的称呼和语气，先回答所问回合。只在 excluded 或 no_offer 时说面板确定不出。"
-    "matches 有 observed_options 时，按里面的信息说玩家已报出或画面已看到。"
-    "panel_state=current 可说现在是一个候选，seen_in_round 说这局的指定回合里看到过。"
-    "只说已确认的名称和效果。是否再次刷到要看后面的候选。"
-    "同一条观察与排除条件有出入时先用实际观察，并说明档位仍需核对。"
-    "按档位排除时讲明本轮确定的档位与依据。默认报被排除的档位和少量例子。"
-    "excluded_groups 的 catalogue_count 是官网图鉴条目数。列全时仍说明是按档位确认排除的部分。"
-    "status 为 conditional 时，按 expected_rarity 和 excluded_if_tier_groups 给出有条件的排除，把改档条件讲明。"
-    "previous_augment_round 是所查回合紧邻的上一次三选一。previous_augment 是该轮已确认的选择。"
-    "同档位为 unknown，官网图鉴只有效果和档位时无法保证会刷出。"
-    "无匹配与资料不足都不能判作不会出。近似名称按候选和玩家确认。变体有不同的结果时保留后缀和区别。"
-    "这里查常规三选一面板的直接提供。由其他强化效果额外获得的符文不受这次筛选结论约束。"
-    "有 question 时最多追问这一项。已匹配观察可以先说已知的部分。"
-    "需要出处时附上对应的 source_url、encounter_source_url 或 catalogue_url。"
-)
 UNKNOWN_WITHIN_TIER = "官网图鉴没有公布逐回合出现表，同档强化还要看各自的出场条件。"
 
 

@@ -6,6 +6,7 @@ import re
 from collections import Counter
 
 from .knowledge import WEBSITE, Season, canonical_name, clean
+from .prompts import POOL_GUIDE
 
 RELEASE_NOTES = WEBSITE + "#/news/16683212306413942401"
 GUIDE_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlkauto/json/lineupJson/total/"
@@ -46,15 +47,6 @@ TOOL_PARAMETERS = {
     },
     "additionalProperties": False,
 }
-ANSWER_GUIDE = (
-    "说清牌库总量的依据和版本。catalog_by_cost 是官网图鉴中的弈子种类数，同一弈子的共享底牌张数看 starting_copies。"
-    " 官网刊载的攻略是该弈子的参考来源。玩家填写的数值只能作估算前提。"
-    " 有 catalogue_message 时，先说按已报张数算出的差额，再简短说明图鉴查询情况。"
-    " 查各费卡有几张时，published_counts 仅列出能确认的单卡，不能把一个弈子的数字套给整档。"
-    " remaining_at_most 是扣掉已知数量后估计的剩余上限。未知商店、备战席和特殊机制会影响实际数量，"
-    "说明还要多少张时不要预测一定能抽到。玩家要估算牌库剩余而 total_status 是 unverified 时，"
-    "可以问玩家是否知道本模式的单卡总量。"
-)
 
 
 def holdings(value: object) -> tuple[int | None, bool]:
@@ -107,7 +99,7 @@ def reported_pool(champion: str | None, other_mode: str, own: int | None, oppone
         "starting_copies": starting_copies,
         "total_status": "available" if starting_copies is not None else "unverified",
         "total_basis": "玩家给出的基数" if starting_copies is not None else None,
-        "answer_guide": ANSWER_GUIDE,
+        "answer_guide": POOL_GUIDE,
         **copy_estimate(own, opponents, starting_copies, target_stars),
     }
 
@@ -137,7 +129,7 @@ def report(
     counts = Counter(catalogue_cost(row) for row in roster.values())
     result = {
         "status": "ok",
-        "answer_guide": ANSWER_GUIDE,
+        "answer_guide": POOL_GUIDE,
         "catalog_by_cost": [
             {"cost": price, "entries": number}
             for price, number in sorted(counts.items()) if cost is None or price == cost

@@ -15,6 +15,8 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 from typing import Any
 
+from .prompts import CATALOGUE_GUIDE
+
 WEBSITE = "https://jcc.qq.com/"
 SITE_CONFIG = WEBSITE + "data-js/basicConfig.js"
 DATA_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlk/js"
@@ -25,14 +27,6 @@ RETRY_SECONDS = 60
 MAX_DOWNLOAD = 4 * 1024 * 1024
 CHINA_TIME = timezone(timedelta(hours=8))
 
-ANSWER_GUIDE = (
-    "用检索到的金铲铲国服常规赛季资料回答，数值和名称以条目为准。"
-    "在文字答复末尾附上对应条目的 reference_url 或 source_url，需要时说明赛季或版本。"
-    "查羁绊指定档位时用 requested_effect，讲共同机制时用 summary。额外描述的效果请说明它在图鉴中的标注。"
-    "同名条目按类别、形态或星级澄清。没有匹配或资料不完整时如实说明。"
-    "阵容条目是官网刊载的攻略，以作者经验为依据。用它提供打法参考，避免将其说成实时胜率排名。"
-    "如果 stale 为 true，请说明这是上次成功查询的资料。"
-)
 
 
 class SourceUnavailable(Exception):
@@ -215,7 +209,7 @@ class OfficialCatalogue:
             "source_url": VERSIONS,
             "version_checked_at": entry.checked_at,
             "stale": stale,
-            "answer_guide": ANSWER_GUIDE,
+            "answer_guide": CATALOGUE_GUIDE,
         }
         resources = tuple(dict.fromkeys(resource for resource in resources if resource in season.urls))
         responses = await asyncio.gather(

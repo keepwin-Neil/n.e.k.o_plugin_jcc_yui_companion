@@ -44,13 +44,6 @@ SCREEN_FACT_FIELDS = {
     "own_combat": {"round", "health", "gold", "level"},
     "own_augment_panel": {"round", "augment_options", "augment_offer_rarity", "opening_encounter"},
 }
-SCREEN_ANSWER_GUIDE = (
-    "根据 screen.view 说明当前看的棋盘。"
-    "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"
-    "后续算阵容或羁绊使用玩家的 facts，按能确认的归属描述站位和棋子。"
-    "screen.board_basis 为 last_confirmed 时，说清楚阵容按上一次确认的完整名单计算。"
-    "这张图认出的部分棋子见 screen.visible_board。玩家补充归属后可以继续使用仍有效的观察编号。"
-)
 
 
 def clean_screen_context(value: object) -> dict:

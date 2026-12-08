@@ -234,6 +234,9 @@ class GameInputMonitor:
         try:
             guard = GameMousePassthrough.for_current_host(session.game_executable)
             if guard is None:
+                with session.lock:
+                    session.input_issue = "host_layout"
+                self.logger.info("猫娘计划版本或安装目录与桌宠鼠标放行不匹配")
                 return
             self.logger.info("金铲铲桌宠鼠标穿透已就绪")
             while not self._shutdown.is_set():
@@ -250,6 +253,8 @@ class GameInputMonitor:
                     session.input_game_pid = guard.game.process_id if current and guard.game else None
                 self._shutdown.wait(0.05 if active else 0.25)
         except OSError as error:
+            with session.lock:
+                session.input_issue = "failed"
             detail = getattr(error, "winerror", None) or type(error).__name__
             self.logger.warning(f"金铲铲桌宠鼠标穿透不可用（{detail}）")
         finally:
@@ -259,4 +264,6 @@ class GameInputMonitor:
                 try:
                     guard.restore()
                 except OSError:
+                    with session.lock:
+                        session.input_issue = "failed"
                     self.logger.warning("金铲铲未能恢复桌宠鼠标设置")

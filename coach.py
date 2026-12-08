@@ -6,22 +6,18 @@ import asyncio
 import time
 from typing import TYPE_CHECKING
 
-from .augment_pool import ANSWER_GUIDE as AUGMENT_POOL_GUIDE
 from .augment_pool import TIERS as AUGMENT_TIERS
 from .augment_pool import previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
-from .augments import ANSWER_GUIDE as AUGMENT_GUIDE
 from .augments import clean_options, selection_rules
 from .chase import chase_count_advice
-from .equipment import ANSWER_GUIDE as EQUIPMENT_GUIDE
 from .equipment import clean_request as clean_equipment_request
 from .knowledge import canonical_name, clean, reference_records
-from .match_input import ANSWER_GUIDE as COACH_GUIDE
 from .match_input import FOCUSES, clean_round, clean_snapshot
 from .match_state import MatchContext
 from .personas import PERSONAS
+from .prompts import AUGMENT_GUIDE, AUGMENT_POOL_GUIDE, COACH_GUIDE, EQUIPMENT_GUIDE, SCREEN_ANSWER_GUIDE
 from .screen_context import (
-    SCREEN_ANSWER_GUIDE,
     clarification_rules,
     clean_screen_context,
     is_current_observation,

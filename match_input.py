@@ -181,22 +181,6 @@ TOOL_PARAMETERS = {
     },
     "additionalProperties": False,
 }
-ANSWER_GUIDE = (
-    "有需要时简短说什么时候重判断。"
-    "把 rules 里的估计当作运营建议，用 facts 说已知事实。"
-    "资料不足时只问最会改变决策的一个问题。推荐阵容时检查已有弈子、已完成装备和散件的匹配原因。"
-    "rules.priority 是 confirm_number 时，先问 rules.question，等玩家确认后再给操作建议。"
-    "number_conflicts 里的读数只在向玩家确认时引用。"
-    "商店已有升星牌时，优先使用 rules 给出的购买或替补建议；买完或刷新后只用本轮更新的商店信息。"
-    "同一组散件只能用于一件合成。示例、暂存信息与官方阵容攻略的用途要说清楚。"
-    "讲羁绊时看 official_synergies。给一个补位选择，解释新档效果、掉档损失和是否需要空位。"
-    "追牌决策按 rules 说这一轮怎么做和何时停手。刷新预算已经扣了买牌的钱，牌库上限是按已报占用估的。"
-    "facts.chase 里的目标和长期留钱底线可跨回合使用。持有量缺失时，按 rules 询问本轮张数。"
-    "已在追牌时，用 chase_count 沿用已报的张数。单独查基础牌库用 jcc_pool。"
-    "购买更新需要重新核对时，按 rules 问实际总数。"
-    "根据已确认名单估算，count 与 possible_count 不同时优先问星级或形态。"
-    "血量紧张时，比较上场即有的战力和已有升星，再谈追羁绊。"
-)
 
 
 def round_key(value: str) -> tuple[int, int]:

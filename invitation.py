@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 from plugin.sdk.plugin import ChatCard, Err, Ok, SdkError
 
 from .capture import RENDERER_EXECUTABLE, Window, Windows, game_window_executable, windows_api
+from .look_feedback import VISION_NOTICE
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -24,8 +25,9 @@ INVITE_DECISIONS = ("watch", "accept", "skip")
 FOREGROUND_SECONDS = 1.5
 HANDOFF_SECONDS = 20.0
 INVITATION_TEXT = "要一起玩金铲铲吗？"
-INVITATION_HTML = """
+INVITATION_HTML = f"""
 <strong>要一起玩金铲铲吗？</strong>
+<p>{VISION_NOTICE}</p>
 <div class="choices">
   <button type="button" data-neko-action="watch">边看边聊</button>
   <button type="button" data-neko-action="accept">安静陪聊</button>

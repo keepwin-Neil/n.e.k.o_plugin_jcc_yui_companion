@@ -45,20 +45,6 @@ REQUEST_SCHEMA = {
     },
     "additionalProperties": False,
 }
-ANSWER_GUIDE = (
-    "局内用自己的话表达 rules.next，必要时根据 actions 补一句理由。"
-    "actions 是按已报库存顺序能做的方案。craft 的 recipe 是完整配方，components_used 才是这一步从背包用掉的散件。"
-    "有 equipped_component 时，已有的散件在目标弈子身上。相应的 additional_slots 为 0 就是原位合成。"
-    "保留 preview_required 的预览条件。"
-    "弈子在备战席或只有参考名单时，按 rules.next 保留上场或留装备的条件。"
-    "free_slots 为空时要保留装备格条件。ready 代表你已报有空闲成装，craft 代表已报散件足够。"
-    "comparisons 是单件适配比较。请保留 wearable、free_slots 和 availability 的条件。"
-    "builds 是参考出装，拥有情况以 actions 为准。guide_count 是官网刊载攻略里该形态使用此装备的篇数。"
-    "有攻略时可以引用，按技能和装备效果分析时说这是搭配推断。没有统计数据时不报胜率。"
-    "装备效果和数字以回传的 stats、effect 为准。有 question 优先问这一项。"
-    "对局外可给一套参考装备，局内先给一件。文字需要出处时附上装备、弈子或对应攻略的 source_url。"
-    "如果 stale 为 true，说明用的是缓存的版本资料，合成和限制请核对面板。"
-)
 
 TOPIC_LIFETIME = 120
 

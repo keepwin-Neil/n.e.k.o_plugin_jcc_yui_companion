@@ -22,15 +22,6 @@ TOPIC_ADVICE = {
     "augment": {"augment_pick", "compare_augments"},
     "equipment": {"equipment_pick"},
 }
-ANSWER_GUIDE = (
-    "按玩家所问回合简短回顾。advice 是记录的建议，其中 option 是强化首选，contenders 是当时仍在比较的候选。"
-    "建议有 persona_name 时，用这个名字说明当时是哪种人设。前后建议有变化时，按各条记录的理由和预算说明。"
-    "recheck 是当时约定重新判断的时机。"
-    "partial_panel 只表示当时已核对的候选范围，复述时保留这个条件。"
-    "selected_augments、action、spent 和 outcome 来自玩家确认。reported_next_loss 是玩家报出的掉血。"
-    "有建议、实际选择和战斗结果时，按顺序讲清。掉血只能说明当时发生了什么，原因要有具体依据。"
-    "缺少的操作或结果直接说这局还没记到。玩家刚交代名次或感受时先回应一句。"
-)
 
 
 def clean_review(value: object) -> dict:

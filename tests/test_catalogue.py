@@ -1,0 +1,68 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
+import pytest
+from plugin.plugins.jcc_yui_companion import catalogue
+
+CONFIG = "const id = 'Mode19_S20';"
+INDEX_ROW = {
+    "mode": 19, "season": "S20", "version": "19.19.1", "name": "测试赛季",
+    "lang": "CN", "is_newest_version": "1", "herourl": "/19/19.19.1-S20/hero.js",
+}
+HERO_TABLE = {"setId": 19, "season": "S20", "version": "19.19.1", "data": {
+    "101": {"name": "测试弈子"}, "invalid": "unexpected response row",
+}}
+
+
+def test_season_index_chooses_the_cn_entry_and_rejects_external_paths():
+    entries = [
+        {**INDEX_ROW, "lang": "EN"},
+        {**INDEX_ROW, "is_newest_version": "0"},
+        {**INDEX_ROW, "hexurl": "https://example.invalid/augment.js"},
+    ]
+    season = catalogue.read_season(CONFIG, entries)
+    assert season.version == "19.19.1"
+    assert season.urls == {"herourl": catalogue.DATA_ROOT + INDEX_ROW["herourl"]}
+
+
+@pytest.mark.parametrize("response", [
+    {**HERO_TABLE, "version": "19.18.1"},
+    {**HERO_TABLE, "data": []},
+])
+def test_table_rejects_wrong_season_or_shape(response):
+    season = catalogue.read_season(CONFIG, [INDEX_ROW])
+    with pytest.raises(catalogue.SourceUnavailable):
+        catalogue.checked_rows(json.dumps(response), season, "herourl")
+
+
+def test_catalogue_reuses_a_previous_valid_table_when_refresh_fails(monkeypatch):
+    clock = SimpleNamespace(now=1.0)
+    monkeypatch.setattr(catalogue, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    hero_url = catalogue.DATA_ROOT + INDEX_ROW["herourl"]
+    fixtures = {
+        catalogue.SITE_CONFIG: CONFIG, catalogue.VERSIONS: json.dumps([INDEX_ROW]), hero_url: json.dumps(HERO_TABLE),
+    }
+    responses = []
+
+    def download(url):
+        responses.append(url)
+        if url == hero_url and clock.now > catalogue.REFRESH_SECONDS:
+            raise OSError("simulated unavailable datasource")
+        return fixtures[url]
+
+    monkeypatch.setattr(catalogue, "download", download)
+
+    async def check():
+        client = catalogue.OfficialCatalogue()
+        _, first, report = await client.tables(("herourl",))
+        assert report["stale"] is False
+        assert first["herourl"] == {"101": {"name": "测试弈子"}}
+        clock.now += catalogue.REFRESH_SECONDS + 1
+        _, fallback, report = await client.tables(("herourl",))
+        assert fallback == first
+        assert report["stale"] is True
+        await client.tables(("herourl",))
+        assert responses.count(hero_url) == 2
+
+    asyncio.run(check())

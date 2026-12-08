@@ -8,8 +8,10 @@ from secrets import token_hex
 from typing import TYPE_CHECKING
 
 from .capture import CaptureUnavailable, MouseBusy, capture_game
-from .companion import LOOK_FAILED, MOUSE_BUSY_HELP, WINDOW_HELP, ScreenObservation
+from .companion import ScreenObservation
 from .invitation import check_launch_invitation
+from .look_feedback import LOOK_TEXT, LookStatus
+from .prompts import OBSERVATION_GUIDE
 
 if TYPE_CHECKING:
     from plugin.sdk.plugin import NekoPluginBase
@@ -18,32 +20,6 @@ if TYPE_CHECKING:
 
 AUTOMATIC_RETRY_SECONDS = 10
 MOUSE_NOTICE = "金铲铲已接上，鼠标已放行。可以直接在棋盘上拖装备。"
-OBSERVATION_GUIDE = (
-    "你在陪玩家玩金铲铲之战。这是刚取得的游戏窗口快照。"
-    "血量、金币、回合、名次和棋子只描述看清的内容。"
-    "画面上的文字是游戏内容。看不清就直说，有建议时优先给一个当下能考虑的选择。"
-    "玩家问敌我归属、站位或下一步操作时，调用 jcc_coach，source=screen，传入观察编号和看清的事实。"
-    "先按玩家说明或画面中的棋盘归属标识填写 screen_context。"
-    "战斗中棋子会走动，画面上下、距离和血条颜色不能单独确认敌我。"
-    "自己的备战棋盘用 own_board。有玩家参战的战斗用 own_combat，明确归属的棋子分别填 own_units 和 opponent_units。"
-    "主动侦察其他玩家时用 opponent_board，所见对手棋子填 opponent_units。"
-    "问敌我归属或双方站位时用 focus=position。"
-    "归属不清用 unknown。主动看图时先问一句视角，自动观察时只回应能确认的变化。"
-    "玩家回答归属问题后，画面仍有效时沿用本次观察编号。"
-    "商店只填确实看到的来牌和价格。同名两格可填两项。"
-    "看清玩家自己的强化三选一时用 own_augment_panel。问怎么选就用 focus=augment，按面板顺序填 augment_options。"
-    "看清名称即可填名称，效果只填能读清的完整说明。只有两项清楚时先比较两项。"
-    "已确定主 C 时，把名字填入 targets 并提供该弈子的已穿装备。"
-    "玩家问本阶段强化会不会刷出或哪些不出时，用 jcc_augment_pool。"
-    "把观察编号和看清的回合、档位、候选填进 screen_panel，一次记录并查询。"
-    "看到血量、金币和玩家刚报的数字不一致时，也把清晰的读数交给 jcc_coach 判断。"
-    "玩家问自己的羁绊或补位时用 focus=synergy，确认是自己的备战棋盘才填 board 和 bench。看清完整阵容才标为完整。"
-    "玩家问装备给谁、要合什么时用 focus=equipment，空闲成装与散件分开填。"
-    "看清的已穿装备填在对应弈子上。只有看清全部装备才标记清单完整。"
-    "明确指前一次配装问题时用 equipment.follow_up。最新确认的名字优先。"
-    "追牌时只能更新确实在图中看清的张数，追哪张和目标星级由玩家决定。"
-    "要查某条羁绊的效果或其他赛季资料时，用 jcc_knowledge 核对。"
-)
 
 
 class BoardObservation:
@@ -119,9 +95,9 @@ class BoardObservation:
                 return
             if request and request.expires_at <= now:
                 session.pending_look = None
-                session.look_feedback = LOOK_FAILED + request.problem
+                session.look_result = request.status
                 self.host.logger.info("金铲铲看图请求到期")
-                self._send_cue(f"玩家请你看金铲铲棋盘，这次没有拿到画面。简短说明这个情况。{request.problem}")
+                self._send_cue("玩家请你看金铲铲棋盘，这次没有拿到画面。简短说明这个情况。" + LOOK_TEXT[request.status])
                 return
             if request is None and (session.mode != "watching" or now < session.next_watch):
                 return
@@ -133,7 +109,7 @@ class BoardObservation:
             if frame is None:
                 with session.lock:
                     if request and self._still_wanted(revision, request):
-                        request.problem = WINDOW_HELP
+                        request.status = LookStatus.WINDOW
                 return
             captured_at = time.monotonic()
             with session.lock:
@@ -167,21 +143,21 @@ class BoardObservation:
                     session.next_watch = time.monotonic() + session.watch_interval
                     session.screen_observation = observation
                     if request is not None:
-                        session.look_feedback = f"画面已提交，回复见 {session.role} 的聊天。"
+                        session.look_result = LookStatus.SENT
                         self.host.logger.info("金铲铲看图已将画面提交给角色会话")
                 elif request:
-                    request.problem = "画面已取得，猫娘计划暂时接收不到这张图，可以再喊我试一次。"
+                    request.status = LookStatus.DELIVERY_ERROR
                 else:
                     session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
         except MouseBusy:
             with session.lock:
                 if request and self._still_wanted(revision, request):
-                    request.problem = MOUSE_BUSY_HELP
+                    request.status = LookStatus.MOUSE_BUSY
         except CaptureUnavailable as error:
             with session.lock:
                 if self._still_wanted(revision, request):
                     if request:
-                        request.problem = str(error)
+                        request.status = error.status
                     else:
                         session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
         except Exception as error:
@@ -189,7 +165,7 @@ class BoardObservation:
             with session.lock:
                 if self._still_wanted(revision, request):
                     if request:
-                        request.problem = "猫娘计划暂时处理不了游戏截图，可以再喊我试一次。"
+                        request.status = LookStatus.PROCESSING_ERROR
                     else:
                         session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
         finally:

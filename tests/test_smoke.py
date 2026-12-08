@@ -1,8 +1,11 @@
+import json
 import tomllib
 from pathlib import Path
 
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion
 from plugin.plugins.jcc_yui_companion.capture import is_game_window, normalize_executable
+from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE, LookStatus
+from plugin.plugins.jcc_yui_companion.personas import PERSONAS
 from plugin.sdk.plugin import NekoPluginBase
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,3 +39,15 @@ def test_game_window_needs_matching_executable() -> None:
     assert is_game_window("jkchess_hd", game)
     assert not is_game_window("金铲铲之战", browser)
     assert not is_game_window("jkchess_hd", game, normalize_executable(r"D:\OtherGame\board.exe"))
+
+
+def test_panel_locales_cover_dynamic_statuses_and_personas() -> None:
+    english, chinese = (
+        json.loads((ROOT / "i18n" / f"{locale}.json").read_text(encoding="utf-8"))
+        for locale in ("en", "zh-CN")
+    )
+    assert english.keys() == chinese.keys()
+    assert {f"look.{status.value}" for status in LookStatus} <= english.keys()
+    assert {f"persona.{persona}.{field}" for persona in PERSONAS for field in ("label", "preview", "approach")} <= english.keys()
+    assert chinese["panel.visionNotice"] == VISION_NOTICE
+    assert "third-party cloud provider" in english["panel.visionNotice"]

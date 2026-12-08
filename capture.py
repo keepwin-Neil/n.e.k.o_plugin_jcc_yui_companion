@@ -11,6 +11,8 @@ from ctypes import wintypes
 from dataclasses import dataclass
 from functools import cache
 
+from .look_feedback import LOOK_TEXT, LookStatus
+
 RENDERER_TITLE = "jkchess_hd"
 RENDERER_EXECUTABLE = RENDERER_TITLE + ".exe"
 GAME_TITLE = re.compile(
@@ -22,11 +24,10 @@ PC_LAUNCHER_NAME = re.compile(
     r"^(?:金铲铲之战|金鏟鏟之戰)\s*(?:pc\s*版|电脑版|電腦版)(?:$|[\s（(\[【\-—_:：])",
     re.IGNORECASE,
 )
-LAUNCHER_WAIT = "已识别金铲铲启动器，进入棋盘后继续看图。"
-
-
 class CaptureUnavailable(Exception):
-    pass
+    def __init__(self, status: LookStatus):
+        self.status = status
+        super().__init__(LOOK_TEXT[status])
 
 
 class MouseBusy(CaptureUnavailable):
@@ -189,7 +190,7 @@ def is_board_target(api: Windows, window: Window, configured_path: str) -> bool:
 
 def capture_game(configured_path: str = "") -> Frame | None:
     if sys.platform != "win32":
-        raise CaptureUnavailable("棋盘截图需要在 Windows 上运行猫娘计划。")
+        raise CaptureUnavailable(LookStatus.WINDOWS_REQUIRED)
 
     api = windows_api()
     window = api.foreground()
@@ -197,30 +198,30 @@ def capture_game(configured_path: str = "") -> Frame | None:
     if not executable:
         return None
     if is_pc_launcher(executable):
-        raise CaptureUnavailable(LAUNCHER_WAIT)
+        raise CaptureUnavailable(LookStatus.LAUNCHER)
 
     from PIL import Image, ImageGrab
 
     if api.foreground() != window:
         return None
     if api.mouse_button_down():
-        raise MouseBusy("鼠标按键还在按着，请松手后再看一眼。")
+        raise MouseBusy(LookStatus.MOUSE_BUSY)
     try:
         with ImageGrab.grab(window=window.handle) as screenshot:
             if api.foreground() != window:
                 return None
             if api.mouse_button_down():
-                raise MouseBusy("抓图时正在操作鼠标，请松手后再看一眼。")
+                raise MouseBusy(LookStatus.MOUSE_BUSY)
             if screenshot.width < 320 or screenshot.height < 180:
-                raise CaptureUnavailable("游戏窗口太小，放大后再试一次。")
+                raise CaptureUnavailable(LookStatus.SMALL_WINDOW)
             screenshot.thumbnail((1280, 1280), Image.Resampling.LANCZOS)
             with screenshot.convert("RGB") as image, io.BytesIO() as output:
                 with image.resize((24, 14), Image.Resampling.BOX).convert("L") as sample:
                     low, high = sample.getextrema()
                     if high - low < 12:
-                        raise CaptureUnavailable("当前画面是黑屏或单色，请等棋盘出现后再试。")
+                        raise CaptureUnavailable(LookStatus.DARK_FRAME)
                     fingerprint = sample.tobytes()
                 image.save(output, "JPEG", quality=84)
                 return Frame(jpeg=output.getvalue(), fingerprint=fingerprint)
     except (OSError, TypeError, ValueError) as error:
-        raise CaptureUnavailable("当前窗口无法截图，可以切到无边框或窗口模式后再试。") from error
+        raise CaptureUnavailable(LookStatus.CAPTURE_ERROR) from error

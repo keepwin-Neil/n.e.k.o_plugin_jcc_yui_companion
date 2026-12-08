@@ -2,7 +2,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.9.30"
+version = "0.9.31"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"
@@ -12,12 +12,16 @@ passive = true
 recommended = ">=0.1.0,<0.2.0"
 supported = ">=0.1.0,<0.2.0"
 
+[plugin.i18n]
+default_locale = "en"
+locales_dir = "i18n"
+
 [plugin.ui]
 enabled = true
 
 [[plugin.ui.panel]]
 id = "main"
-title = "陪伴面板"
+title = { "$i18n" = "panel.title", default = "金铲铲陪伴" }
 entry = "ui/panel.tsx"
 context = "companion_state"
 permissions = ["state:read", "action:call"]
