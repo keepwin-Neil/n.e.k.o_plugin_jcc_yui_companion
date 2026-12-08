@@ -6,7 +6,7 @@ import re
 from collections import Counter
 
 from .catalogue import Season, clean
-from .catalogue_entries import catalogue_cost, name_key_for
+from .catalogue_entries import catalogue_cost, champion_name_and_form, champion_traits, matching_forms, name_key_for
 from .prompts import POOL_GUIDE
 from .season_rules import rules_for
 
@@ -25,7 +25,7 @@ HOLDINGS_SCHEMA = {
 TOOL_PARAMETERS = {
     "type": "object",
     "properties": {
-        "champion": {"type": "string", "description": "要查的单个弈子名，例如金克丝。"},
+        "champion": {"type": "string", "description": "要查的单个弈子名，有具体形态时一并填写，例如 K/DA 阿卡丽。"},
         "cost": {"type": "integer", "minimum": 1, "maximum": 10, "description": "要查看的费用档。"},
         "other_mode": {
             "type": "string", "maxLength": 36,
@@ -98,11 +98,12 @@ def reported_pool(champion: str | None, other_mode: str, own: int | None, oppone
     }
 
 
-def catalogue_roster(rows: dict) -> dict[str, dict]:
+def catalogue_roster(rows: dict, *, require_cost: bool = True) -> dict[str, dict]:
     return {
         hero_id: row for hero_id, row in rows.items()
         if re.fullmatch(r"1\d+", hero_id) and str(row.get("heroType")) == "0"
-        and str(row.get("showHeroTag")) == "1" and clean(row.get("name")) and catalogue_cost(row)
+        and str(row.get("showHeroTag")) == "1" and clean(row.get("name"))
+        and (not require_cost or catalogue_cost(row))
     }
 
 
@@ -139,21 +140,23 @@ def report(
                 })
         result["published_counts"] = published_counts
 
+    candidates = {}
     if champion:
-        name = name_key(champion)
-        candidates = [
-            (hero_id, row) for hero_id, row in roster.items() if name_key(row["name"]) == name
-        ]
+        affiliations = data.get("raceurl", {}) | data.get("joburl", {})
+        candidates = matching_forms(champion, "", roster, champion_traits(roster, affiliations), name_key)
         if not candidates:
             return {**result, "status": "not_found", "message": f"本赛季官网图鉴未查到「{champion}」。"}
-    else:
-        candidates = []
 
     reference = None
     if len(candidates) == 1:
-        hero_id, row = candidates[0]
+        hero_id, form = next(iter(candidates.items()))
+        row = roster[hero_id]
         result["champion"] = row["name"]
         result["cost"] = catalogue_cost(row)
+        if form:
+            result["form"] = form
+            base, _ = champion_name_and_form(row["name"])
+            result["champion"] = f"{form} {base}"
         reference = patch.pool_counts.get(hero_id)
         mission = data.get("missionurl", {}).get(hero_id, {})
         tasks = mission.get("mission", ())
@@ -163,9 +166,10 @@ def report(
                 result["unlock_conditions"] = conditions[:3]
                 result["unlock_source_url"] = season.urls["missionurl"]
     elif candidates:
-        result["champion"] = candidates[0][1]["name"]
-        result["cost_by_form"] = sorted({catalogue_cost(row) for _, row in candidates})
+        result["champion"] = champion_name_and_form(roster[next(iter(candidates))]["name"])[0]
+        result["cost_by_form"] = sorted({catalogue_cost(roster[hero_id]) for hero_id in candidates})
         result["forms_need_confirmation"] = True
+        result["forms"] = list(dict.fromkeys(form for form in candidates.values() if form))
 
     if reference:
         total, url, label = reference

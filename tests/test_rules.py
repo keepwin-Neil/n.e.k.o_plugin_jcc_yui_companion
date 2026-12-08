@@ -116,3 +116,37 @@ def test_star_based_trait_keeps_unknown_stars_as_a_range():
     trait = result["traits"][0]
     assert (trait["count"], trait["possible_count"], trait["possible_active_tier"]) == (1, 4, 4)
     assert result["has_uncertainty"] is True
+
+
+@pytest.mark.parametrize("member", [
+    {"name": "阿卡丽", "form": "K/DA"},
+    {"name": "K/DA 阿卡丽"},
+    {"name": "阿卡丽（K/DA）"},
+])
+def test_trait_counts_the_confirmed_form_with_official_name_suffixes(member):
+    season = Season("棱彩音乐盛典", "19", "S20", "19.19.1", "", {})
+    data = {
+        "herourl": {
+            "15550": {"name": "阿卡丽(K/DA)", "species": 507, "heroType": 0, "showHeroTag": 1},
+            "15551": {"name": "阿卡丽(真实伤害)", "species": 512, "heroType": 0, "showHeroTag": 1},
+        },
+        "raceurl": {
+            "507": {"name": "K/DA", "numList": "3|5", "prefix": "基于其总星级发布新歌"},
+            "512": {"name": "真实伤害", "numList": "3|5"},
+        },
+        "joburl": {},
+    }
+    result = analyze_traits(season, data, {"board": [{**member, "stars": 3}], "board_complete": True})
+    assert [(row["name"], row["count"], row["active_tier"]) for row in result["traits"]] == [("K/DA", 3, 3)]
+    assert result["has_uncertainty"] is False
+    unknown = analyze_traits(season, data, {"board": [{"name": "阿卡丽", "stars": 3}], "board_complete": True})
+    assert {row["name"]: (row["count"], row["possible_count"]) for row in unknown["traits"]} == {
+        "K/DA": (0, 3), "真实伤害": (0, 1),
+    }
+    assert unknown["has_uncertainty"] is True
+
+    contradictory = analyze_traits(season, data, {
+        "board": [{"name": "阿卡丽(K/DA)", "form": "真实伤害", "stars": 3}], "board_complete": True,
+    })
+    assert contradictory["has_uncertainty"] is True
+    assert not any(row["active_tier"] for row in contradictory["traits"])

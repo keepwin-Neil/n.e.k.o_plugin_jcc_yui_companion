@@ -59,6 +59,14 @@ def champion_name_and_form(value: object) -> tuple[str, str]:
     return name, ""
 
 
+def reported_champion(value: object, form: object = "") -> tuple[str, str] | None:
+    name, suffix = champion_name_and_form(value)
+    form = clean(form)
+    if not name or (suffix and form and normalize(suffix) != normalize(form)):
+        return None
+    return name, form or suffix
+
+
 def matching_forms(name: str, form: str, roster: dict, traits: dict, name_key: NameKey) -> dict[str, str]:
     key_name = name_key(name)
     requested_form = normalize(form)

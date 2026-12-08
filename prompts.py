@@ -115,6 +115,7 @@ CATALOGUE_GUIDE = (
 POOL_GUIDE = (
     "说清牌库总量的依据和版本。catalog_by_cost 是官网图鉴中的弈子种类数，同一弈子的共享底牌张数看 starting_copies。"
     "官网刊载的攻略是该弈子的参考来源。玩家填写的数值只能作估算前提。"
+    "forms_need_confirmation 为真时，先用 forms 询问具体形态。解锁条件只对应已核对的形态。"
     "有 catalogue_message 时，先说按已报张数算出的差额，再简短说明图鉴查询情况。"
     "查各费卡有几张时，published_counts 仅列出能确认的单卡，不能把一个弈子的数字套给整档。"
     "remaining_at_most 是扣掉已知数量后估计的剩余上限。未知商店、备战席和特殊机制会影响实际数量，"

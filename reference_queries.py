@@ -88,7 +88,7 @@ class ReferenceQueries:
     async def pool_reference(self, *, champion: str | None = None, cost: int | None = None,
                              own: int | None = None, opponents: int | None = None,
                              starting_copies: int | None = None, target_stars: int | None = None) -> dict:
-        resources = ("herourl", "missionurl") if champion else ("herourl",)
+        resources = ("herourl", "missionurl", "raceurl", "joburl") if champion else ("herourl",)
         season, tables, reference = await self.catalogue.tables(resources)
         if season is None or "herourl" not in tables:
             return {**reference, "status": "unavailable", "message": "暂时读不到本赛季的官网图鉴。"}

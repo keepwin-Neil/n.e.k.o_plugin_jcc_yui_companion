@@ -3,7 +3,7 @@
 from collections import defaultdict
 
 from .catalogue import clean
-from .catalogue_entries import NameKey, canonical_name, normalize
+from .catalogue_entries import NameKey, canonical_name, normalize, reported_champion
 from .chase import MIN_REFRESH_BUDGET, ready_bench_move
 
 SHOP_SIZE = 5
@@ -34,14 +34,17 @@ def clean_shop(value: list) -> tuple[dict, ...]:
             offer = {"name": offer}
         if not isinstance(offer, dict):
             continue
-        name = clean(offer.get("name"))[:36]
+        identity = reported_champion(clean(offer.get("name"))[:36], clean(offer.get("form"))[:36])
+        if identity is None:
+            continue
+        name, form = identity
         if not normalize(name):
             continue
         card = {"name": name}
         cost = offer.get("cost")
         if type(cost) is int and 0 <= cost <= 20:
             card["cost"] = cost
-        if form := clean(offer.get("form"))[:36]:
+        if form:
             card["form"] = form
         offers.append(card)
     return tuple(offers)
@@ -55,9 +58,11 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
     members = defaultdict(list)
     for location in ("board", "bench"):
         for member in facts.get(location, ()):
-            members[name_key(member["name"])].append((normalize(member.get("form", "")), member.get("stars")))
+            if identity := reported_champion(member["name"], member.get("form", "")):
+                name, form = identity
+                members[name_key(name)].append((normalize(form), member.get("stars")))
     groups = defaultdict(list)
-    for card in facts.get("shop", ()):
+    for card in clean_shop(list(facts.get("shop", ()))):
         groups[name_key(card["name"]), normalize(card.get("form", ""))].append(card)
     offers = []
     for (name, form), cards in groups.items():
@@ -116,9 +121,10 @@ def compare_turn(
     if affordable:
         on_board: dict[tuple[str, str], int] = {}
         for unit in facts.get("board", ()):
-            name = name_key(unit["name"])
-            key = name, normalize(unit.get("form", ""))
-            on_board[key] = max(on_board.get(key, 0), len(unit.get("equipment", ())))
+            if identity := reported_champion(unit["name"], unit.get("form", "")):
+                name, form = identity
+                key = name_key(name), normalize(form)
+                on_board[key] = max(on_board.get(key, 0), len(unit.get("equipment", ())))
         targets = {name_key(name) for name in facts.get("targets", ())}
         pressure = pace["priority"] in ("survive", "stabilize", "improve_board")
 

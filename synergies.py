@@ -3,11 +3,20 @@
 from __future__ import annotations
 
 import re
-from collections import Counter, defaultdict
+from collections import Counter
 from dataclasses import dataclass
 
-from .catalogue_entries import NameKey, catalogue_cost, name_key_for
+from .catalogue_entries import (
+    NameKey,
+    catalogue_cost,
+    champion_name_and_form,
+    champion_traits,
+    matching_forms,
+    name_key_for,
+    reported_champion,
+)
 from .knowledge import WEBSITE, Season, clean, normalize, trait_details, trait_effect_index
+from .pool import catalogue_roster
 from .season_rules import UNVERIFIED_RULES, SeasonRules, rules_for
 
 TABLES = ("herourl", "raceurl", "joburl")
@@ -43,14 +52,17 @@ def clean_members(value: object, limit: int) -> tuple[dict, ...]:
             entry = {"name": entry}
         if not isinstance(entry, dict):
             continue
-        name = clean(entry.get("name"))[:36]
+        identity = reported_champion(clean(entry.get("name"))[:36], clean(entry.get("form"))[:36])
+        if identity is None:
+            continue
+        name, form = identity
         if not normalize(name):
             continue
         member = {"name": name}
         stars = entry.get("stars")
         if type(stars) is int and 1 <= stars <= 4:
             member["stars"] = stars
-        if form := clean(entry.get("form"))[:36]:
+        if form:
             member["form"] = form
         if isinstance(entry.get("emblems"), list):
             member["emblems"] = [name for value in entry["emblems"][:3] if (name := clean(value)[:36])]
@@ -94,6 +106,11 @@ class Unit:
     low_traits: set[str]
     possible_traits: set[str]
     multi_slot: bool = False
+    form: str = ""
+
+    @property
+    def label(self) -> str:
+        return f"{self.form} {self.name}" if self.form else self.name
 
 
 def hero_trait_ids(hero: dict, definitions: dict) -> set[str]:
@@ -101,21 +118,23 @@ def hero_trait_ids(hero: dict, definitions: dict) -> set[str]:
 
 
 def resolve_unit(
-    member: dict, roster: dict, traits: dict[str, Trait], emblems: dict, notes: list[str],
+    member: dict, roster: dict, forms: dict, traits: dict[str, Trait], emblems: dict, notes: list[str],
     *, name_key: NameKey, patch: SeasonRules,
 ) -> Unit | None:
-    name = member["name"]
-    forms = roster.get(name_key(name))
-    if not forms:
-        notes.append(f"官网弈子表暂未匹配到{name}。")
+    raw_name = member["name"]
+    identity = reported_champion(raw_name, member.get("form", ""))
+    if identity is None:
+        notes.append(f"{raw_name}的名称和形态有冲突，请确认游戏内显示。")
         return None
-    name = forms[0]["name"]
-    form = normalize(member.get("form", ""))
-    trait_sets = [hero_trait_ids(hero, traits) for hero in forms]
-    if len(trait_sets) > 1 and form:
-        matching = [ids for ids in trait_sets if any(normalize(traits[key].name) == form for key in ids)]
-        if matching:
-            trait_sets = matching
+    reported_name, reported_form = identity
+    matches = matching_forms(reported_name, reported_form, roster, forms, name_key)
+    if not matches:
+        notes.append(f"官网弈子表暂未匹配到{raw_name}及所报形态。")
+        return None
+    first_id, first_form = next(iter(matches.items()))
+    name, _ = champion_name_and_form(roster[first_id]["name"])
+    form = normalize(reported_form)
+    trait_sets = [hero_trait_ids(roster[hero_id], traits) for hero_id in matches]
     certain = set.intersection(*trait_sets)
     possible = set.union(*trait_sets)
     if certain != possible:
@@ -141,6 +160,7 @@ def resolve_unit(
     return Unit(
         name=name, stars=member.get("stars"), low_traits=certain, possible_traits=possible,
         multi_slot=any(traits[key].name in patch.multi_slot_traits for key in certain),
+        form=first_form if len(matches) == 1 else "",
     )
 
 
@@ -196,7 +216,7 @@ def suggest_changes(
                 -(outgoing.stars or 2) if outgoing else 0, len(gains) - len(losses),
             )
             candidates.append((rank, {
-                "add": incoming.name, "remove": outgoing.name if outgoing else None,
+                "add": incoming.label, "remove": outgoing.label if outgoing else None,
                 "add_stars": incoming.stars,
                 "remove_stars": outgoing.stars if outgoing else None,
                 "requires_open_slot": outgoing is None, "gains": gains, "losses": losses,
@@ -230,11 +250,8 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
                 name, tiers, name in patch.star_count_traits and "总星级" in clean(row.get("prefix")), tiers == (1,),
                 {entry["tier"]: entry["effect"] for entry in details["tier_effects"]},
             )
-    roster = defaultdict(list)
-    for hero_id, row in data["herourl"].items():
-        if re.fullmatch(r"1\d+", hero_id) and str(row.get("heroType")) == "0" and str(row.get("showHeroTag")) == "1":
-            if name := clean(row.get("name")):
-                roster[name_key(name)].append(row)
+    roster = catalogue_roster(data["herourl"], require_cost=False)
+    forms = champion_traits(roster, definitions)
     emblems = {
         normalize(clean(item.get("name"))).removesuffix("纹章"): str(item.get("fetterID"))
         for item in data.get("equipurl", {}).values()
@@ -244,7 +261,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
     notes = []
     board_by_name = {}
     for member in facts.get("board", ()):
-        if unit := resolve_unit(member, roster, traits, emblems, notes, name_key=name_key, patch=patch):
+        if unit := resolve_unit(member, roster, forms, traits, emblems, notes, name_key=name_key, patch=patch):
             previous = board_by_name.get(unit.name)
             if previous is None:
                 board_by_name[unit.name] = unit
@@ -253,6 +270,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
                     notes.append(f"场上有多个{unit.name}，形态或纹章差异需要以游戏羁绊栏为准。")
                     unit.low_traits &= previous.low_traits
                     unit.possible_traits |= previous.possible_traits
+                    unit.form = ""
                     # Reuse the highest explicitly reported star level for the shared entry.
                     unit.stars = max(unit.stars or 0, previous.stars or 0) or None
                     board_by_name[unit.name] = unit
@@ -264,7 +282,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
     board_notes = set(notes)
     bench = [
         unit for member in facts.get("bench", ())
-        if (unit := resolve_unit(member, roster, traits, emblems, notes, name_key=name_key, patch=patch))
+        if (unit := resolve_unit(member, roster, forms, traits, emblems, notes, name_key=name_key, patch=patch))
     ]
     floor, ceiling = count_board(board, traits)
     target_names = {normalize(name).removesuffix("羁绊"): name for name in facts.get("trait_targets", ())}
@@ -298,8 +316,8 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
         if normalize(trait.name) in targets or (target and target - floor[key] == 1 and not trait.unique):
             alternatives = {
                 hero["name"]: catalogue_cost(hero)
-                for forms in roster.values() for hero in forms
-                if key in hero_trait_ids(hero, traits) and hero["name"] not in board_by_name
+                for hero in roster.values()
+                if key in hero_trait_ids(hero, traits) and champion_name_and_form(hero["name"])[0] not in board_by_name
             }
             entry["other_members"] = [
                 {"name": name, "cost": str(cost) if cost else ""}

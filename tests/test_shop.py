@@ -101,3 +101,26 @@ def test_shop_can_count_two_explicit_one_star_copies_and_asks_for_the_actual_pri
     advice = compare_turn(facts, {}, offers, SAVE, SAVE)
     assert advice["priority"] == "clarify"
     assert "K/DA 阿卡丽" in advice["question"]
+
+
+def test_shop_matches_suffix_and_separate_form_without_mixing_the_other_variant():
+    facts = {
+        "gold": 28,
+        "board": [{"name": "阿卡丽(K/DA)", "stars": 1}],
+        "bench": [{"name": "阿卡丽", "form": "K/DA", "stars": 1}],
+        "shop": [
+            {"name": "阿卡丽（真实伤害）", "cost": 1},
+            {"name": "阿卡丽", "form": "K/DA", "cost": 5},
+            {"name": "阿卡丽(K/DA)", "form": "真实伤害", "cost": 2},
+        ],
+    }
+    offers = price_offers(completing_offers(facts), {})
+    offer, = offers
+    assert (offer["name"], offer["form"], offer["cost"]) == ("阿卡丽", "K/DA", 5)
+    advice = compare_turn(facts, {}, offers, SAVE, {"priority": "survive"})
+    assert advice["spend_gold"] == 5 and "就在场上" in advice["reason"]
+
+    facts["shop"] = [{"name": "阿卡丽(K/DA)"}]
+    offers = price_offers(completing_offers(facts), {"阿卡丽": 5})
+    assert offers[0]["cost"] is None
+    assert compare_turn(facts, {}, offers, SAVE, SAVE)["priority"] == "clarify"
