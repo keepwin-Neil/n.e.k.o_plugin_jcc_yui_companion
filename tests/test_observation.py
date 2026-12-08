@@ -3,12 +3,23 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion import companion, observation
+from plugin.plugins.jcc_yui_companion import capture, companion, observation
 from plugin.plugins.jcc_yui_companion.capture import Frame, MouseBusy, Window
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_ACK_SECONDS, VISION_NOTICE, LookStatus
 
 BOARD = Window(1, 11)
 NEXT_BOARD = Window(2, 22)
+
+
+def test_board_hidden_during_upload_no_longer_qualifies_for_delivery(monkeypatch):
+    api = Mock()
+    api.window.return_value = BOARD
+    api.foreground.return_value = None
+    api.is_visible.side_effect = [True, False]
+    monkeypatch.setattr(capture, "windows_api", lambda: api)
+
+    assert capture.is_current_board_window(BOARD, "")
+    assert not capture.is_current_board_window(BOARD, "")
 
 
 def setup_observation(monkeypatch, captures):

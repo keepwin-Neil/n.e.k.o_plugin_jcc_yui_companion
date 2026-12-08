@@ -193,7 +193,7 @@ def is_board_target(api: Windows, window: Window, configured_path: str) -> bool:
 
 def is_current_board_window(window: Window, configured_path: str) -> bool:
     api = windows_api()
-    if api.window(window.handle) != window:
+    if api.window(window.handle) != window or not api.is_visible(window.handle):
         return False
     foreground = api.foreground()
     # Switching back to chat is fine. A different game window supersedes the capture.

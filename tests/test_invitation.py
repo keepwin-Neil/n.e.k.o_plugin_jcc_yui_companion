@@ -3,8 +3,8 @@ import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from plugin.plugins.jcc_yui_companion import YuiJccCompanion, invitation
-from plugin.plugins.jcc_yui_companion.capture import Window
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, companion, invitation, observation
+from plugin.plugins.jcc_yui_companion.capture import Frame, Window
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE
 
@@ -17,12 +17,16 @@ class GameWindows:
     def __init__(self, window=LOBBY):
         self.current = window
         self.background = []
+        self.hidden = []
 
     def foreground(self):
         return self.current
 
     def visible_windows(self):
         return [*self.background, self.current] if self.current else self.background
+
+    def window(self, handle):
+        return next((window for window in [*self.visible_windows(), *self.hidden] if window.handle == handle), None)
 
     def title(self, window):
         return "金铲铲之战 PC版" if window == LOBBY else "jkchess_hd"
@@ -56,6 +60,76 @@ def test_game_reopened_after_handoff_window_gets_new_launch_identity():
 
     assert not launch.poll(windows, "", 3.0 + invitation.HANDOFF_SECONDS, enabled=True)
     assert launch.number == 2
+
+
+def test_existing_hidden_window_keeps_launch_identity_after_the_handoff_timeout():
+    windows = GameWindows(BOARD)
+    launch = invitation.GameLaunch()
+    launch.poll(windows, "", 1.0, enabled=True)
+    windows.current, windows.hidden = None, [BOARD]
+    launch.poll(windows, "", 3.0, enabled=True)
+    launch.poll(windows, "", 25.0, enabled=True)
+
+    assert not launch.is_open and launch.tracking
+    windows.current, windows.hidden = BOARD, []
+    assert not launch.poll(windows, "", 27.0, enabled=True)
+    assert launch.poll(windows, "", 29.0, enabled=True)
+    assert launch.number == 1 and launch.board_pid == BOARD.process_id
+
+
+def test_watching_waits_for_the_same_board_and_preserves_an_explicit_look(monkeypatch):
+    windows = GameWindows(BOARD)
+    clock = SimpleNamespace(now=100.0)
+    fake_time = SimpleNamespace(monotonic=lambda: clock.now)
+    for module in (companion, invitation, observation):
+        monkeypatch.setattr(module, "time", fake_time)
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    capture = Mock(return_value=Frame(b"fresh-board", bytes([64] * 336), BOARD))
+    monkeypatch.setattr(observation, "capture_game", capture)
+    monkeypatch.setattr(observation, "is_current_board_window", lambda *_: True)
+    host = Mock()
+    host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/test"})
+    host.push_message.return_value = {"submitted": True}
+    session = CompanionSession(host)
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    board = observation.BoardObservation(host, session)
+
+    async def check():
+        await session.companion(action="watch")
+        await board.observe_board()
+        assert session.screen_observation is not None
+        session.match.update({"round": "4-2", "gold": 32}, "player", clock.now)
+        prior_watch = session.next_watch
+        capture.reset_mock()
+        host.ctx.images.upload.reset_mock()
+        host.push_message.reset_mock()
+        windows.current, windows.hidden = None, [BOARD]
+        clock.now = 102
+        await board.observe_board()
+        assert (await session.companion(action="status"))["waiting_for_board"]
+        assert session.screen_observation is None
+        assert session.next_watch == prior_watch
+        await session.companion(action="look", from_panel=True)
+        request = session.pending_look
+
+        clock.now = 124
+        await board.observe_board()
+        assert session.pending_look is request
+        capture.assert_not_called()
+
+        windows.current, windows.hidden = BOARD, []
+        clock.now = 125
+        await board.observe_board()
+        status = await session.companion(action="status")
+        assert not status["waiting_for_board"] and not status["match_needs_confirmation"]
+        assert status["look_status"] == "sent"
+        assert session.match.view(clock.now)[0]["gold"] == 32
+        host.ctx.images.upload.assert_awaited_once()
+        assert host.push_message.call_count == 1
+        assert host.push_message.call_args.kwargs["ai_behavior"] == "respond"
+
+    asyncio.run(check())
 
 
 def test_invitation_card_retry_reuses_token_then_removes_actions_after_accepting(monkeypatch):
@@ -116,11 +190,15 @@ def test_second_board_asks_once_while_launcher_remains_open(monkeypatch):
         windows.current, windows.background = LOBBY, []
         await invitation.check_launch_invitation(host, session, 5)
         assert not session.match_needs_confirmation
+        assert session.waiting_for_board
+        await YuiJccCompanion.companion_control(panel, "resume_match")
+        assert session.match_board_pid == BOARD.process_id
         windows.current, windows.background = NEXT_BOARD, [LOBBY]
         await invitation.check_launch_invitation(host, session, 7)
         await invitation.check_launch_invitation(host, session, 9)
         assert session.launch.number == 1
         assert session.match_needs_confirmation and session.screen_observation is None
+        assert not session.waiting_for_board
         assert session.match.current_round == "4-7"
         assert host.push_message.call_count == 1
         assert host.ctx.create_card.call_count == 0

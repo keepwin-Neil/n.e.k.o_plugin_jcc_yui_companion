@@ -47,7 +47,7 @@ class GameLaunch:
     def __init__(self):
         self.number = 0
         self.is_open = False
-        self._processes: dict[int, bool] = {}
+        self._windows: dict[Window, bool] = {}
         self._missing_since: float | None = None
         self._foreground: Window | None = None
         self._foreground_since = 0.0
@@ -55,33 +55,33 @@ class GameLaunch:
 
     @property
     def tracking(self) -> bool:
-        return bool(self._processes)
+        return bool(self._windows)
 
     @property
     def board_pid(self) -> int | None:
-        if self.is_open and self._board_pid is not None and self._processes.get(self._board_pid):
-            return self._board_pid
-        return None
+        return self._board_pid
 
     def poll(self, api: Windows, configured_path: str, now: float, *, enabled: bool) -> bool:
         foreground = api.foreground() if enabled else None
         executable = game_window_executable(api, foreground, configured_path) if foreground else ""
-        processes: dict[int, bool] = {}
-        if executable or self._processes:
+        windows: dict[Window, bool] = {}
+        if executable or self.tracking:
             for window in api.visible_windows():
                 path = executable if window == foreground else game_window_executable(api, window, configured_path)
                 if path:
-                    processes[window.process_id] = not is_pc_launcher(path)
+                    windows[window] = not is_pc_launcher(path)
 
         verified_foreground = foreground if executable and api.foreground() == foreground else None
         if verified_foreground:
-            processes[verified_foreground.process_id] = not is_pc_launcher(executable)
-        self._update_processes(processes, now)
-        boards = {pid for pid, is_board in processes.items() if is_board}
+            windows[verified_foreground] = not is_pc_launcher(executable)
+        self._update_windows(api, windows, now)
+        boards = {window.process_id for window, is_board in windows.items() if is_board}
         if verified_foreground and verified_foreground.process_id in boards:
             self._board_pid = verified_foreground.process_id
         elif len(boards) == 1:
             self._board_pid = next(iter(boards))
+        elif self._board_pid not in boards:
+            self._board_pid = None
 
         if verified_foreground is None:
             self._foreground = None
@@ -92,24 +92,27 @@ class GameLaunch:
             return False
         return now - self._foreground_since >= FOREGROUND_SECONDS
 
-    def _update_processes(self, processes: dict[int, bool], now: float) -> None:
-        self.is_open = bool(processes)
+    def _update_windows(self, api: Windows, windows: dict[Window, bool], now: float) -> None:
+        self.is_open = bool(windows)
         if self._missing_since is not None and now - self._missing_since >= HANDOFF_SECONDS:
-            self._processes.clear()
-            self._missing_since = None
-        if not processes:
-            if self._processes and self._missing_since is None:
+            # A hidden window can still belong to the same launch after the handoff grace period.
+            self._windows = {window: kind for window, kind in self._windows.items() if api.window(window.handle) == window}
+            if not self._windows:
+                self._missing_since = None
+        if not windows:
+            if self.tracking and self._missing_since is None:
                 self._missing_since = now
             return
 
-        same_process = not self._processes.keys().isdisjoint(processes)
+        previous_pids = {window.process_id for window in self._windows}
+        same_process = any(window.process_id in previous_pids for window in windows)
         # The lobby and the board can replace one another between samples.
-        handoff = self._processes and set(self._processes.values()).isdisjoint(processes.values())
+        handoff = self.tracking and set(self._windows.values()).isdisjoint(windows.values())
         if not (same_process or handoff):
             self.number += 1
             self._foreground = None
             self._board_pid = None
-        self._processes = processes
+        self._windows = windows
         self._missing_since = None
 
 

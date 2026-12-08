@@ -64,7 +64,7 @@ class BoardObservation:
         session = self.session
         now = time.monotonic()
         session.expire_watch(now)
-        if revision != session.watch_revision or session.match_needs_confirmation:
+        if revision != session.watch_revision or session.match_needs_confirmation or session.waiting_for_board:
             return False
         if request is not None:
             return now < request.expires_at
@@ -86,6 +86,7 @@ class BoardObservation:
                 and session.input_game_pid not in session.input_notice_pids
                 and now >= session.input_notice_retry_at
                 and session.input_enabled
+                and not session.waiting_for_board
             ):
                 if self._send_notice(MOUSE_NOTICE, "jcc-mouse-passthrough"):
                     session.input_notice_pids.add(session.input_game_pid)
@@ -98,6 +99,8 @@ class BoardObservation:
                 session.look_result = request.status
                 self.host.logger.info("金铲铲看图请求到期")
                 self._send_notice(LOOK_FAILED + LOOK_TEXT[request.status], "jcc-look-failure")
+                return
+            if session.waiting_for_board:
                 return
             if request is None and (session.mode != "watching" or now < session.next_watch):
                 return

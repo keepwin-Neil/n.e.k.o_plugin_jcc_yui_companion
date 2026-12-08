@@ -11,6 +11,7 @@ type CompanionState = {
   look_failed?: boolean
   vision_acknowledged?: boolean
   match_needs_confirmation?: boolean
+  waiting_for_board?: boolean
   mouse_assist?: boolean
   mouse_passthrough?: boolean
   mouse_passthrough_issue?: "host_layout" | "failed"
@@ -44,6 +45,8 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
     statusMessage = t("panel.confirmMatch")
   } else if (inviteToken) {
     statusMessage = t("panel.invite")
+  } else if (state?.waiting_for_board && (mode === "watching" || state?.look_pending) && !state?.look_failed) {
+    statusMessage = t("panel.waitingForBoard")
   } else if (state?.look_status) {
     const message = t(`look.${state.look_status}`, { role: state.role })
     statusMessage = state.look_failed ? t("look.failed", { message }) : message

@@ -88,6 +88,7 @@ class CompanionSession:
         self.match_launch = 0
         self.match_board_pid: int | None = None
         self.match_needs_confirmation = False
+        self.waiting_for_board = False
         self.reaction: MatchReaction | None = None
         self.input_enabled = False
         self.input_game_pid: int | None = None
@@ -161,10 +162,12 @@ class CompanionSession:
         self.match_launch = self.launch.number if self.launch.is_open else 0
         self.match_board_pid = self.launch.board_pid
         self.match_needs_confirmation = False
+        self.waiting_for_board = False
 
     def require_match_confirmation(self):
         if not self.match_needs_confirmation:
             self.match_needs_confirmation = True
+            self.waiting_for_board = False
             self.clear_observation()
             self.last_frame = None
             self.next_watch = 0.0
@@ -172,19 +175,31 @@ class CompanionSession:
             self.match_revision += 1
 
     def observe_launch(self) -> bool:
-        if self.mode == "idle" or not self.launch.is_open or self.match_needs_confirmation:
+        if self.mode == "idle" or self.match_needs_confirmation:
             return False
         if not self.match_launch:
-            self.confirm_match()
+            if self.launch.is_open:
+                self.confirm_match()
             return False
-        if self.launch.number == self.match_launch:
-            board_pid = self.launch.board_pid
-            if self.match_board_pid is None:
-                self.match_board_pid = board_pid
-            if board_pid is None or board_pid == self.match_board_pid:
-                return False
-        self.require_match_confirmation()
-        return True
+        board_pid = self.launch.board_pid
+        new_launch = self.launch.is_open and self.launch.number != self.match_launch
+        new_board = board_pid is not None and self.match_board_pid not in (None, board_pid)
+        if new_launch or new_board:
+            self.require_match_confirmation()
+            return True
+        if board_pid is not None:
+            self.match_board_pid = board_pid
+            self.waiting_for_board = False
+        elif self.match_board_pid is not None and not self.waiting_for_board:
+            self.waiting_for_board = True
+            # Expire the old image and any upload underway. A pending look can still use the returning board.
+            self.watch_revision += 1
+            self.screen_observation = None
+            self.last_frame = None
+            if self.look_result in (LookStatus.SENT, LookStatus.READ, LookStatus.ACK_TIMEOUT):
+                self.look_result = None
+                self.look_ack_deadline = 0.0
+        return False
 
     def start_quiet(self, *, new_match: bool) -> dict:
         if new_match:
@@ -312,7 +327,10 @@ class CompanionSession:
                     return self.start_watching(now, new_match=True)
                 return self.start_quiet(new_match=True)
             if action == "resume_match":
-                self.confirm_match()
+                if self.waiting_for_board:
+                    return {"mode": self.mode, "message": "本局记录还在，等棋盘窗口回来就能继续。"}
+                if self.match_needs_confirmation:
+                    self.confirm_match()
                 return {"mode": self.mode, "message": "已继续刚才这局，记录还在。"}
             if action in ("restore_mouse", "pass_mouse"):
                 self.input_enabled = action == "pass_mouse" and self.mode != "idle"
@@ -392,6 +410,7 @@ class CompanionSession:
                     "invite_on_launch": self.invite_on_launch,
                     "vision_acknowledged": self.vision_acknowledged,
                     "match_needs_confirmation": self.match_needs_confirmation,
+                    "waiting_for_board": self.waiting_for_board,
                     "mouse_assist": self.input_enabled,
                 }
                 invitation = self.invitation
