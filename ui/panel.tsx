@@ -2,6 +2,7 @@ import { ActionButton, Alert, Card, Heading, Inline, Page, RefreshButton, Stack,
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
 type PersonaOption = { id: string; label: string; approach?: string; preview: string }
+type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 
 type CompanionState = {
   mode?: "idle" | "quiet" | "watching"
@@ -18,7 +19,7 @@ type CompanionState = {
   persona?: string
   personas?: PersonaOption[]
   role?: string
-  catalogue?: { season: string; version: string; checked_at: string; stale: boolean } | null
+  catalogue?: { season: string; version: string; checked_at: string; stale: boolean; issues?: CatalogueIssue[] } | null
 }
 
 export default function Panel(props: PluginSurfaceProps<CompanionState>) {
@@ -181,6 +182,15 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
               : t("panel.catalogueUnchecked")}
             </Text>
           )}
+          {control && state?.catalogue?.issues?.map((issue) => (
+            <Text key={issue.resource}>{t(
+              issue.status === "stale" && issue.checked_at ? "panel.catalogueTableStale" : "panel.catalogueTableUnavailable",
+              {
+                table: t(`catalogue.${issue.resource}`, { defaultValue: issue.resource }),
+                time: issue.checked_at ? new Date(issue.checked_at).toLocaleString() : "",
+              },
+            )}</Text>
+          ))}
         </Stack>
       </Card>
       {changePersona && currentPersona && (

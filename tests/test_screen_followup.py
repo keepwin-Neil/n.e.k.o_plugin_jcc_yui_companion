@@ -83,3 +83,30 @@ def test_unknown_view_can_be_resolved_and_early_round_prompts_for_a_new_match(mo
         assert session.match.view(clock.now)[0] == {"round": "4-7", "health": 10}
 
     asyncio.run(check())
+
+
+def test_combat_followup_adds_each_side_separately_without_changing_match_facts(monkeypatch):
+    clock, session, reviewer = setup_screen(monkeypatch)
+    session.match.update({"round": "4-2", "gold": 22}, "player", clock.now - 1)
+    args = {"source": "screen", "observation_id": "current", "focus": "position"}
+    combat = {"view": "own_combat", "evidence": "确认双方参与交战"}
+
+    async def check():
+        first = await reviewer.coach(screen_context={**combat, "own_units": [{"name": "金克丝"}]}, **args)
+        assert first["screen"]["opponent_units"] == []
+        revision = session.match_revision
+        extra = {
+            **combat,
+            "own_units": [{"name": "金克丝", "stars": 1}],
+            "opponent_units": [{"name": "金克丝", "stars": 2}, {"name": "娑娜"}],
+        }
+        second = await reviewer.coach(screen_context=extra, snapshot={"gold": 99}, **args)
+        assert second["screen"]["own_units"] == [{"name": "金克丝", "stars": 1}]
+        assert second["screen"]["opponent_units"] == [{"name": "金克丝", "stars": 2}, {"name": "娑娜"}]
+        again = await reviewer.coach(screen_context=extra, **args)
+        assert again["screen"] == second["screen"]
+        assert again["facts"] == {"round": "4-2", "gold": 22}
+        assert session.match_revision == revision
+        assert first["screen"]["own_units"] == [{"name": "金克丝"}]
+
+    asyncio.run(check())

@@ -167,12 +167,27 @@ class OfficialCatalogue:
         entry = self._cache.get("season")
         if not entry:
             return None
+        season = entry.payload
+        now = time.monotonic()
+        issues = []
+        for resource in season.urls:
+            key = self._table_key(season, resource)
+            cached = self._cache.get(key)
+            if cached and now >= cached.expires:
+                issues.append({"resource": resource, "status": "stale", "checked_at": cached.checked_at})
+            elif cached is None and key in self._retry_after:
+                issues.append({"resource": resource, "status": "unavailable"})
         return {
-            "season": entry.payload.name,
-            "version": entry.payload.version,
+            "season": season.name,
+            "version": season.version,
             "checked_at": entry.checked_at,
-            "stale": time.monotonic() >= entry.expires,
+            "stale": now >= entry.expires,
+            "issues": issues,
         }
+
+    @staticmethod
+    def _table_key(season: Season, resource: str) -> str:
+        return f"{season.mode}:{season.season_id}:{season.version}:{resource}:{season.urls[resource]}"
 
     async def _load_season(self) -> Season:
         config, versions = await asyncio.gather(
@@ -233,7 +248,7 @@ class OfficialCatalogue:
         responses = await asyncio.gather(
             *(
                 self._get(
-                    f"{season.mode}:{season.season_id}:{season.version}:{resource}:{season.urls[resource]}",
+                    self._table_key(season, resource),
                     self._load_rows, season, resource, season.urls[resource],
                 )
                 for resource in resources

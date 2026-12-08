@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ntpath
 import sys
 import time
 from dataclasses import dataclass
@@ -11,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from plugin.sdk.plugin import ChatCard, Err, Ok, SdkError
 
-from .capture import RENDERER_EXECUTABLE, Window, Windows, game_window_executable, windows_api
+from .capture import Window, Windows, game_window_executable, is_pc_launcher, windows_api
 from .look_feedback import VISION_NOTICE
 
 if TYPE_CHECKING:
@@ -25,7 +24,7 @@ INVITE_DECISIONS = ("watch", "accept", "skip")
 FOREGROUND_SECONDS = 1.5
 HANDOFF_SECONDS = 20.0
 INVITATION_TEXT = "要一起玩金铲铲吗？"
-MATCH_CHANGE_TEXT = "金铲铲游戏窗口重新打开了。可以在陪伴面板选择「新一局」或「继续本局」。"
+MATCH_CHANGE_TEXT = "检测到新的金铲铲游戏窗口。可以在陪伴面板选择「新一局」或「继续本局」。"
 INVITATION_HTML = f"""
 <strong>要一起玩金铲铲吗？</strong>
 <p>{VISION_NOTICE}</p>
@@ -52,10 +51,17 @@ class GameLaunch:
         self._missing_since: float | None = None
         self._foreground: Window | None = None
         self._foreground_since = 0.0
+        self._board_pid: int | None = None
 
     @property
     def tracking(self) -> bool:
         return bool(self._processes)
+
+    @property
+    def board_pid(self) -> int | None:
+        if self.is_open and self._board_pid is not None and self._processes.get(self._board_pid):
+            return self._board_pid
+        return None
 
     def poll(self, api: Windows, configured_path: str, now: float, *, enabled: bool) -> bool:
         foreground = api.foreground() if enabled else None
@@ -65,12 +71,17 @@ class GameLaunch:
             for window in api.visible_windows():
                 path = executable if window == foreground else game_window_executable(api, window, configured_path)
                 if path:
-                    processes[window.process_id] = ntpath.basename(path) == RENDERER_EXECUTABLE
+                    processes[window.process_id] = not is_pc_launcher(path)
 
         verified_foreground = foreground if executable and api.foreground() == foreground else None
         if verified_foreground:
-            processes[verified_foreground.process_id] = ntpath.basename(executable) == RENDERER_EXECUTABLE
+            processes[verified_foreground.process_id] = not is_pc_launcher(executable)
         self._update_processes(processes, now)
+        boards = {pid for pid, is_board in processes.items() if is_board}
+        if verified_foreground and verified_foreground.process_id in boards:
+            self._board_pid = verified_foreground.process_id
+        elif len(boards) == 1:
+            self._board_pid = next(iter(boards))
 
         if verified_foreground is None:
             self._foreground = None
@@ -97,6 +108,7 @@ class GameLaunch:
         if not (same_process or handoff):
             self.number += 1
             self._foreground = None
+            self._board_pid = None
         self._processes = processes
         self._missing_since = None
 

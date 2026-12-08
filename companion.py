@@ -84,6 +84,7 @@ class CompanionSession:
         self.match_revision = 0
         self.screen_observation: ScreenObservation | None = None
         self.match_launch = 0
+        self.match_board_pid: int | None = None
         self.match_needs_confirmation = False
         self.input_enabled = False
         self.input_game_pid: int | None = None
@@ -153,6 +154,7 @@ class CompanionSession:
 
     def confirm_match(self):
         self.match_launch = self.launch.number if self.launch.is_open else 0
+        self.match_board_pid = self.launch.board_pid
         self.match_needs_confirmation = False
 
     def require_match_confirmation(self):
@@ -160,15 +162,21 @@ class CompanionSession:
             self.match_needs_confirmation = True
             self.clear_observation()
             self.last_frame = None
+            self.next_watch = 0.0
             self.match_revision += 1
 
     def observe_launch(self) -> bool:
-        if self.mode == "idle" or not self.launch.is_open:
+        if self.mode == "idle" or not self.launch.is_open or self.match_needs_confirmation:
             return False
         if not self.match_launch:
-            self.match_launch = self.launch.number
-        if self.launch.number == self.match_launch or self.match_needs_confirmation:
+            self.confirm_match()
             return False
+        if self.launch.number == self.match_launch:
+            board_pid = self.launch.board_pid
+            if self.match_board_pid is None:
+                self.match_board_pid = board_pid
+            if board_pid is None or board_pid == self.match_board_pid:
+                return False
         self.require_match_confirmation()
         return True
 

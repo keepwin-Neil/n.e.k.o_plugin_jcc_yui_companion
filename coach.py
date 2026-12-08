@@ -21,6 +21,7 @@ from .prompts import AUGMENT_GUIDE, AUGMENT_POOL_GUIDE, COACH_GUIDE, EQUIPMENT_G
 from .screen_context import (
     clarification_rules,
     clean_screen_context,
+    extend_screen_context,
     is_current_observation,
     screen_facts,
 )
@@ -92,7 +93,8 @@ class MatchCoach:
                 if observation.screen is not None:
                     if observation.match_round != match.current_round:
                         return {"status": "expired", "message": "已经到了新回合，可以再看一眼当前棋盘。"}
-                    screen = observation.screen
+                    screen = extend_screen_context(observation.screen, screen, name_key=name_key)
+                    observation.screen = screen
                     snapshot = {}
                 if rules := clarification_rules(screen, focus, requested=observation.requested):
                     if observation.requested:
@@ -251,7 +253,8 @@ class MatchCoach:
         wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
         eligible_offers = completing_offers(facts, name_key=name_key) if focus in ("auto", "tempo", "chase") else []
         missing_prices = {
-            name_key(card["name"]) for offer in eligible_offers for card in offer["cards"] if "cost" not in card
+            name_key(card["name"]) for offer in eligible_offers for card in offer["cards"]
+            if "cost" not in card and not card.get("form")
         }
         has_lineup_evidence = any(
             facts.get(key) for key in ("units", "pairs", "components", "items", "targets", "board", "bench")

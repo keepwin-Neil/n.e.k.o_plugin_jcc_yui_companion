@@ -65,13 +65,54 @@ def test_catalogue_reuses_a_previous_valid_table_when_refresh_fails(monkeypatch,
         assert report["stale"] is False
         assert first["herourl"] == {"101": {"name": "测试弈子"}}
         assert client.season_status()["version"] == "19.19.1"
-        assert client.season_status()["checked_at"] == report["version_checked_at"]
+        report_time = report["version_checked_at"]
+        assert client.season_status()["checked_at"] == report_time
         clock.now += catalogue.REFRESH_SECONDS + 1
         assert client.season_status()["stale"] is True
         _, fallback, report = await client.tables(("herourl",))
         assert fallback == first
         assert report["stale"] is True
+        status = client.season_status()
+        assert status["stale"] is False
+        assert status["issues"] == [
+            {"resource": "herourl", "status": "stale", "checked_at": report_time},
+        ]
         await client.tables(("herourl",))
         assert responses.count(hero_url) == 2
+
+    asyncio.run(check())
+
+
+def test_catalogue_panel_distinguishes_a_failed_first_download_and_recovery(monkeypatch):
+    clock = SimpleNamespace(now=1.0)
+    failing = True
+    monkeypatch.setattr(catalogue, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    hero_url = catalogue.DATA_ROOT + INDEX_ROW["herourl"]
+
+    def download(url):
+        if url == catalogue.SITE_CONFIG:
+            return CONFIG
+        if url == catalogue.VERSIONS:
+            return json.dumps([INDEX_ROW])
+        assert url == hero_url
+        if failing:
+            raise catalogue.SourceUnavailable("simulated outage")
+        return json.dumps(HERO_TABLE)
+
+    monkeypatch.setattr(catalogue, "download", download)
+
+    async def check():
+        nonlocal failing
+        client = catalogue.OfficialCatalogue()
+        await client.tables(())
+        assert client.season_status()["issues"] == []
+        _, data, _ = await client.tables(("herourl",))
+        assert not data
+        assert client.season_status()["issues"] == [{"resource": "herourl", "status": "unavailable"}]
+        failing = False
+        clock.now += catalogue.RETRY_SECONDS + 1
+        _, data, _ = await client.tables(("herourl",))
+        assert data["herourl"]["101"]["name"] == "测试弈子"
+        assert client.season_status()["issues"] == []
 
     asyncio.run(check())

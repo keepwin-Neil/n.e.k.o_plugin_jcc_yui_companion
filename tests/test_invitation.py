@@ -10,23 +10,25 @@ from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE
 
 LOBBY = Window(1, 11)
 BOARD = Window(2, 21)
+NEXT_BOARD = Window(3, 31)
 
 
 class GameWindows:
     def __init__(self, window=LOBBY):
         self.current = window
+        self.background = []
 
     def foreground(self):
         return self.current
 
     def visible_windows(self):
-        return [self.current] if self.current else []
+        return [*self.background, self.current] if self.current else self.background
 
     def title(self, window):
-        return "jkchess_hd" if window == BOARD else "金铲铲之战 PC版"
+        return "金铲铲之战 PC版" if window == LOBBY else "jkchess_hd"
 
     def executable(self, window):
-        return r"C:\Game\jkchess_hd.exe" if window == BOARD else r"C:\Game\金铲铲之战PC版.exe"
+        return r"C:\Game\金铲铲之战PC版.exe" if window == LOBBY else r"C:\Game\jkchess_hd.exe"
 
 
 def test_lobby_to_board_keeps_launch_identity_and_waits_for_stable_foreground():
@@ -89,6 +91,46 @@ def test_invitation_card_retry_reuses_token_then_removes_actions_after_accepting
         assert card.update.await_args.kwargs["actions"] == {}
         assert session.invitation is None
         assert (await invitation.answer_launch_invitation(session, token, "watch")).unwrap()["message"] == "这张邀请已结束。"
+
+    asyncio.run(check())
+
+
+def test_second_board_asks_once_while_launcher_remains_open(monkeypatch):
+    windows = GameWindows()
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    session = CompanionSession(host)
+    panel = SimpleNamespace(session=session)
+
+    async def check():
+        await session.companion(action="start")
+        await invitation.check_launch_invitation(host, session, 1)
+        windows.current, windows.background = BOARD, [LOBBY]
+        await invitation.check_launch_invitation(host, session, 3)
+        assert session.match_board_pid == BOARD.process_id
+        assert not session.match_needs_confirmation
+        session.match.update({"round": "4-7", "gold": 10}, "player", time.monotonic())
+        session.screen_observation = ScreenObservation("old", time.monotonic(), True)
+
+        windows.current, windows.background = LOBBY, []
+        await invitation.check_launch_invitation(host, session, 5)
+        assert not session.match_needs_confirmation
+        windows.current, windows.background = NEXT_BOARD, [LOBBY]
+        await invitation.check_launch_invitation(host, session, 7)
+        await invitation.check_launch_invitation(host, session, 9)
+        assert session.launch.number == 1
+        assert session.match_needs_confirmation and session.screen_observation is None
+        assert session.match.current_round == "4-7"
+        assert host.push_message.call_count == 1
+        assert host.ctx.create_card.call_count == 0
+
+        await YuiJccCompanion.companion_control(panel, "new_match")
+        await invitation.check_launch_invitation(host, session, 11)
+        assert not session.match_needs_confirmation
+        assert session.match_board_pid == NEXT_BOARD.process_id
+        assert session.match.current_round is None
+        assert host.push_message.call_count == 1
 
     asyncio.run(check())
 

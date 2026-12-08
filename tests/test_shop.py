@@ -71,3 +71,33 @@ def test_shop_prefers_current_carry_under_pressure_while_preserving_the_budget()
     assert compare_turn(facts, {}, offers, SAVE, {"priority": "survive"})["champion"] == "主C"
     affordable = {**facts, "chase": {"gold_floor": 10}}
     assert compare_turn(affordable, {}, offers, SAVE, {"priority": "survive"})["champion"] == "临时一费"
+
+
+def test_shop_finds_a_confirmed_same_form_upgrade_without_mixing_offers():
+    facts = {
+        "gold": 28, "pairs": ["阿卡丽"],
+        "board": [{"name": "阿卡丽", "form": "K/DA"}],
+        "bench": [{"name": "阿卡丽", "form": "K/DA"}],
+        "shop": [
+            {"name": "阿卡丽", "form": "真实伤害", "cost": 3},
+            {"name": "阿卡丽", "form": "K/DA", "cost": 4},
+            {"name": "阿卡丽", "cost": 1},
+        ],
+    }
+    offers = price_offers(completing_offers(facts), {})
+    assert len(offers) == 1 and offers[0]["cost"] == 4
+    advice = compare_turn(facts, {}, offers, SAVE, {"priority": "survive"})
+    assert advice["form"] == "K/DA"
+    assert "K/DA 阿卡丽" in advice["next"]
+
+    facts["bench"] = [{"name": "阿卡丽", "form": "真实伤害"}]
+    assert completing_offers(facts) == []
+
+
+def test_shop_can_count_two_explicit_one_star_copies_and_asks_for_the_actual_price():
+    unit = {"name": "阿卡丽", "form": "K/DA", "stars": 1}
+    facts = {"gold": 25, "bench": [unit, unit.copy()], "shop": [{"name": "阿卡丽", "form": "K/DA"}]}
+    offers = price_offers(completing_offers(facts), {"阿卡丽": 4})
+    advice = compare_turn(facts, {}, offers, SAVE, SAVE)
+    assert advice["priority"] == "clarify"
+    assert "K/DA 阿卡丽" in advice["question"]

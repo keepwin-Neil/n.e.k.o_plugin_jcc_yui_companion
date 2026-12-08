@@ -16,7 +16,10 @@ SHOP_SCHEMA = {
         "properties": {
             "name": {"type": "string", "maxLength": 36},
             "cost": {"type": "integer", "minimum": 0, "maximum": 20, "description": "这格当前买价，未知时省略。"},
-            "form": {"type": "string", "maxLength": 36, "description": "有多种形态时填这格实际显示的形态。"},
+            "form": {
+                "type": "string", "maxLength": 36,
+                "description": "有多种形态时填这格实际显示的形态。同形态的持有量用 board 和 bench 的弈子、形态与星级核对。",
+            },
         },
         "required": ["name"],
         "additionalProperties": False,
@@ -49,12 +52,26 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
     target = plan.get("target_stars")
     target_name = name_key(plan.get("champion", ""))
     pairs = {name_key(name) for name in facts.get("pairs", ())}
+    members = defaultdict(list)
+    for location in ("board", "bench"):
+        for member in facts.get(location, ()):
+            members[name_key(member["name"])].append((normalize(member.get("form", "")), member.get("stars")))
     groups = defaultdict(list)
     for card in facts.get("shop", ()):
-        if not card.get("form"):
-            groups[name_key(card["name"])].append(card)
+        groups[name_key(card["name"]), normalize(card.get("form", ""))].append(card)
     offers = []
-    for name, cards in groups.items():
+    for (name, form), cards in groups.items():
+        owned = members.get(name, ())
+        if form:
+            confirmed = sum(member_form == form and stars == 1 for member_form, stars in owned)
+            reported_pair = name in pairs and len(owned) == 2 and all(
+                member_form == form and stars in (None, 1) for member_form, stars in owned
+            )
+            if confirmed == 2 or reported_pair:
+                offers.append({"cards": cards, "need": 1, "stars": 2})
+            continue
+        if any(member_form for member_form, _ in owned):
+            continue
         if name in pairs:
             offers.append({"cards": cards, "need": 1, "stars": 2})
         if target and name == target_name and plan.get("own") is not None:
@@ -68,7 +85,8 @@ def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_k
     priced = []
     for offer in offers:
         name = offer["cards"][0]["name"]
-        reference = catalogue_prices.get(name_key(name))
+        form = offer["cards"][0].get("form", "")
+        reference = None if form else catalogue_prices.get(name_key(name))
         prices = [(card.get("cost", reference), "cost" not in card) for card in offer["cards"]]
         known = sorted((price, estimated) for price, estimated in prices if price is not None)
         selected = known[:offer["need"]]
@@ -76,6 +94,7 @@ def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_k
         priced.append({
             "name": name, "need": offer["need"], "stars": offer["stars"], "cost": cost,
             "catalogue_price": any(estimated for _, estimated in selected),
+            **({"form": form} if form else {}),
         })
     return priced
 
@@ -95,34 +114,39 @@ def compare_turn(
     ]
     bench_move = ready_bench_move(facts, synergies)
     if affordable:
-        on_board: dict[str, int] = {}
+        on_board: dict[tuple[str, str], int] = {}
         for unit in facts.get("board", ()):
             name = name_key(unit["name"])
-            on_board[name] = max(on_board.get(name, 0), len(unit.get("equipment", ())))
+            key = name, normalize(unit.get("form", ""))
+            on_board[key] = max(on_board.get(key, 0), len(unit.get("equipment", ())))
         targets = {name_key(name) for name in facts.get("targets", ())}
         pressure = pace["priority"] in ("survive", "stabilize", "improve_board")
 
         def rank(offer):
             name = name_key(offer["name"])
-            immediate = name in on_board or (not facts.get("board_complete") and name in targets)
+            form = normalize(offer.get("form", ""))
+            equipped = on_board.get((name, form))
+            immediate = equipped is not None or (not facts.get("board_complete") and not form and name in targets)
             tracked = immediate and name in targets
             return (
-                pressure and not immediate, -offer["stars"], not immediate, not tracked, -on_board.get(name, 0),
+                pressure and not immediate, -offer["stars"], not immediate, not tracked, -(equipped or 0),
                 offer["catalogue_price"], offer["cost"],
             )
 
         best = min(affordable, key=rank)
         name, cost, stars, count = best["name"], best["cost"], best["stars"], best["need"]
+        form = best.get("form", "")
+        label = f"{form} {name}" if form else name
         if best["catalogue_price"]:
             next_move = (
-                f"商店这 {count} 张{name}能合 {stars} 星。图鉴估价共 {cost} 金，"
+                f"商店这 {count} 张{label}能合 {stars} 星。图鉴估价共 {cost} 金，"
                 "确认实际买价和剩余金币合适就先买。"
             )
         else:
-            next_move = f"先买商店里的 {count} 张{name}合 {stars} 星，共花 {cost} 金。上场后再决定要不要搜。"
+            next_move = f"先买商店里的 {count} 张{label}合 {stars} 星，共花 {cost} 金。上场后再决定要不要搜。"
         reason = "所需的升星牌都已经在商店里。"
         champion_key = name_key(name)
-        if champion_key in on_board:
+        if (champion_key, normalize(form)) in on_board:
             reason += "这名弈子就在场上，升星能直接补战力。"
         elif champion_key in targets:
             reason += "这是你已指定优先培养的弈子。"
@@ -132,6 +156,7 @@ def compare_turn(
             "reason": reason,
             "champion": name, "upgrade_stars": stars, "copies_to_buy": count,
             "recheck": "买牌或刷新之后，按新的金币和商店重新判断。",
+            **({"form": form} if form else {}),
         }
         price_key = "estimated_spend_gold" if best["catalogue_price"] else "spend_gold"
         advice[price_key] = cost
@@ -150,7 +175,9 @@ def compare_turn(
         if gold is None:
             return {"priority": "clarify", "question": "你现在有多少金币？"}
         if missing_cost := next((card for card in offers if card["cost"] is None or card["catalogue_price"]), None):
-            return {"priority": "clarify", "question": f"商店这张{missing_cost['name']}现在卖多少金币？"}
+            name = missing_cost["name"]
+            label = f"{missing_cost['form']} {name}" if "form" in missing_cost else name
+            return {"priority": "clarify", "question": f"商店这张{label}现在卖多少金币？"}
         return {
             "priority": "hold_shop_offer",
             "next": "商店有升星牌。可以先考虑锁住这排，等金币够了再买。",

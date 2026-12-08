@@ -30,11 +30,11 @@ SCREEN_CONTEXT_SCHEMA = {
         },
         "own_units": {
             "type": "array", "items": MEMBER_SCHEMA, "maxItems": MEMBER_LIMITS["board"],
-            "description": "own_combat 时，填写这张图中确定属于玩家的战斗棋子。",
+            "description": "own_combat 时，填写这张图中确定属于玩家的战斗棋子。同图追问可以补报新确认的棋子。",
         },
         "opponent_units": {
             "type": "array", "items": MEMBER_SCHEMA, "maxItems": MEMBER_LIMITS["board"],
-            "description": "own_combat 或 opponent_board 时，填写这张图中确定属于对手的棋子。",
+            "description": "own_combat 或 opponent_board 时，填写这张图中确定属于对手的棋子。同图追问可以补报新确认的棋子。",
         },
     },
     "required": ["view"],
@@ -70,6 +70,38 @@ def clean_screen_context(value: object) -> dict:
     if view in ("own_combat", "opponent_board"):
         context["opponent_units"] = list(opponent_units)
     return context
+
+
+def extend_screen_context(previous: dict, incoming: dict, *, name_key: NameKey) -> dict:
+    """Add observations from the same perspective without changing the match snapshot."""
+    if incoming["view"] != previous["view"]:
+        return previous
+    combined = previous.copy()
+    for side in ("own_units", "opponent_units"):
+        if not incoming.get(side):
+            continue
+        members = list(previous[side])
+        unmatched = list(range(len(members)))
+        for unit in sorted(incoming[side], key=len, reverse=True):
+            name = name_key(unit["name"])
+            form = normalize(unit.get("form", ""))
+            stars = unit.get("stars")
+            compatible = [
+                index for index in unmatched
+                if name_key(members[index]["name"]) == name
+                and (not form or "form" not in members[index] or normalize(members[index]["form"]) == form)
+                and (stars is None or "stars" not in members[index] or members[index]["stars"] == stars)
+            ]
+            if compatible:
+                index = max(compatible, key=lambda match: sum(
+                    members[match].get(key) == unit[key] for key in unit if key != "name"
+                ))
+                members[index] = {**unit, **members[index]}
+                unmatched.remove(index)
+            elif len(members) < MEMBER_LIMITS["board"]:
+                members.append(unit)
+        combined[side] = members
+    return combined
 
 
 def _matches_visible_board(board: list[dict], visible: tuple[dict, ...], name_key: NameKey) -> bool:
