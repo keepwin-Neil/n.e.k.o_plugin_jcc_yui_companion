@@ -6,7 +6,9 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
 
-from .knowledge import WEBSITE, Season, canonical_name, clean, normalize, trait_details, trait_effect_index
+from .catalogue_entries import NameKey, catalogue_cost, name_key_for
+from .knowledge import WEBSITE, Season, clean, normalize, trait_details, trait_effect_index
+from .season_rules import UNVERIFIED_RULES, SeasonRules, rules_for
 
 TABLES = ("herourl", "raceurl", "joburl")
 MEMBER_LIMITS = {"board": 16, "bench": 12}
@@ -98,9 +100,12 @@ def hero_trait_ids(hero: dict, definitions: dict) -> set[str]:
     return set(re.findall(r"\d+", f"{hero.get('species', '')}|{hero.get('class', '')}")) & definitions.keys()
 
 
-def resolve_unit(member: dict, roster: dict, traits: dict[str, Trait], emblems: dict, notes: list[str]) -> Unit | None:
+def resolve_unit(
+    member: dict, roster: dict, traits: dict[str, Trait], emblems: dict, notes: list[str],
+    *, name_key: NameKey, patch: SeasonRules,
+) -> Unit | None:
     name = member["name"]
-    forms = roster.get(canonical_name(name))
+    forms = roster.get(name_key(name))
     if not forms:
         notes.append(f"官网弈子表暂未匹配到{name}。")
         return None
@@ -116,8 +121,8 @@ def resolve_unit(member: dict, roster: dict, traits: dict[str, Trait], emblems: 
     if certain != possible:
         notes.append(f"{name}的形态影响羁绊，请确认是哪一种。")
 
-    if any(traits[key].name == "音乐总监" for key in certain):
-        guests = {key for key, trait in traits.items() if trait.name in {"K/DA", "五杀乐队", "真实伤害", "离子火花", "心之钢"}}
+    if any(traits[key].name == patch.guest_trait for key in certain):
+        guests = {key for key, trait in traits.items() if trait.name in patch.guest_traits}
         selected = {key for key in guests if normalize(traits[key].name) == form}
         if selected:
             certain.update(selected)
@@ -126,8 +131,8 @@ def resolve_unit(member: dict, roster: dict, traits: dict[str, Trait], emblems: 
             possible.update(guests)
             notes.append(f"{name}的客串乐队需要确认。")
 
-    for name, emblem in member_emblems(member).items():
-        key = emblems.get(name)
+    for emblem_name, emblem in member_emblems(member).items():
+        key = emblems.get(emblem_name)
         if key:
             certain.add(key)
             possible.add(key)
@@ -135,7 +140,7 @@ def resolve_unit(member: dict, roster: dict, traits: dict[str, Trait], emblems: 
             notes.append(f"{name}的「{emblem}」纹章需要以游戏界面为准。")
     return Unit(
         name=name, stars=member.get("stars"), low_traits=certain, possible_traits=possible,
-        multi_slot=any(traits[key].name == "一只怪乐团" for key in certain),
+        multi_slot=any(traits[key].name in patch.multi_slot_traits for key in certain),
     )
 
 
@@ -210,6 +215,8 @@ def suggest_changes(
 
 
 def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
+    patch = rules_for(season)
+    name_key = name_key_for(season)
     definitions = data["raceurl"] | data["joburl"]
     effects = trait_effect_index(data.get("traiturl", {}))
     traits = {}
@@ -220,14 +227,14 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
         if name and tiers:
             details = trait_details(row, effects.get(key, {}))
             traits[key] = Trait(
-                name, tiers, name == "K/DA" and "总星级" in clean(row.get("prefix")), tiers == (1,),
+                name, tiers, name in patch.star_count_traits and "总星级" in clean(row.get("prefix")), tiers == (1,),
                 {entry["tier"]: entry["effect"] for entry in details["tier_effects"]},
             )
     roster = defaultdict(list)
     for hero_id, row in data["herourl"].items():
         if re.fullmatch(r"1\d+", hero_id) and str(row.get("heroType")) == "0" and str(row.get("showHeroTag")) == "1":
             if name := clean(row.get("name")):
-                roster[canonical_name(name)].append(row)
+                roster[name_key(name)].append(row)
     emblems = {
         normalize(clean(item.get("name"))).removesuffix("纹章"): str(item.get("fetterID"))
         for item in data.get("equipurl", {}).values()
@@ -237,7 +244,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
     notes = []
     board_by_name = {}
     for member in facts.get("board", ()):
-        if unit := resolve_unit(member, roster, traits, emblems, notes):
+        if unit := resolve_unit(member, roster, traits, emblems, notes, name_key=name_key, patch=patch):
             previous = board_by_name.get(unit.name)
             if previous is None:
                 board_by_name[unit.name] = unit
@@ -257,7 +264,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
     board_notes = set(notes)
     bench = [
         unit for member in facts.get("bench", ())
-        if (unit := resolve_unit(member, roster, traits, emblems, notes))
+        if (unit := resolve_unit(member, roster, traits, emblems, notes, name_key=name_key, patch=patch))
     ]
     floor, ceiling = count_board(board, traits)
     target_names = {normalize(name).removesuffix("羁绊"): name for name in facts.get("trait_targets", ())}
@@ -290,20 +297,30 @@ def analyze(season: Season, data: dict[str, dict], facts: dict) -> dict:
             entry["tier_effects"] = [{"tier": tier, "effect": effect} for tier, effect in trait.effects.items()]
         if normalize(trait.name) in targets or (target and target - floor[key] == 1 and not trait.unique):
             alternatives = {
-                hero["name"]: clean(hero.get("price"))
+                hero["name"]: catalogue_cost(hero)
                 for forms in roster.values() for hero in forms
                 if key in hero_trait_ids(hero, traits) and hero["name"] not in board_by_name
             }
             entry["other_members"] = [
-                {"name": name, "cost": cost}
+                {"name": name, "cost": str(cost) if cost else ""}
                 for name, cost in sorted(alternatives.items(), key=lambda item: (item[1], item[0]))[:10]
             ]
         viewed.append(entry)
-    if any(item["count"] != item["possible_count"] and item["count_basis"] == "星级总和" for item in viewed):
-        notes.append("K/DA 按总星级计数。请补充未确认的星级或形态。")
+    for item in viewed:
+        if item["count"] != item["possible_count"] and item["count_basis"] == "星级总和":
+            notes.append(f"{item['name']}按总星级计数。请补充未确认的星级或形态。")
+    relevant = visible | {key for unit in bench for key in unit.possible_traits}
+    unverified_specials = patch is UNVERIFIED_RULES and any(
+        re.search(r"基于其总星级|占用[2-9二三四五]个弈子栏位|选择.{0,12}客串", clean(definitions[key].get("prefix")))
+        for key in relevant
+    )
+    if unverified_specials:
+        notes.append("这个版本的特殊羁绊计数还待核对，请以游戏羁绊栏为准。")
     full_board = facts.get("board_complete") is True
-    exact_board = full_board and not board_notes and floor == ceiling
-    options = suggest_changes(board, bench, floor, traits, targets, facts.get("open_slots"), exact_board) if has_reported_board else []
+    exact_board = full_board and not board_notes and not unverified_specials and floor == ceiling
+    options = []
+    if has_reported_board and not unverified_specials:
+        options = suggest_changes(board, bench, floor, traits, targets, facts.get("open_slots"), exact_board)
     level_options = []
     if exact_board and facts.get("open_slots") == 0 and facts.get("level_up_cost") and not notes:
         level_options = suggest_changes(board, bench, floor, traits, targets, 1, False)

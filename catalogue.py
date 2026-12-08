@@ -147,7 +147,10 @@ def checked_rows(text: str, season: Season, resource: str) -> dict:
         or not isinstance(payload.get("data"), dict)
     ):
         raise SourceUnavailable("官网资料的版本与当前索引不一致")
-    return {key: value for key, value in payload["data"].items() if isinstance(value, dict)}
+    rows = {key: value for key, value in payload["data"].items() if isinstance(value, dict)}
+    if not rows and resource in ("herourl", "raceurl", "joburl", "equipurl", "hexurl"):
+        raise SourceUnavailable("官网的核心图鉴为空")
+    return rows
 
 
 class OfficialCatalogue:
@@ -155,6 +158,10 @@ class OfficialCatalogue:
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._cache: dict[str, CacheEntry] = {}
         self._retry_after: dict[str, float] = {}
+
+    def cached_season(self) -> Season | None:
+        entry = self._cache.get("season")
+        return entry.payload if entry and time.monotonic() < entry.expires else None
 
     async def _load_season(self) -> Season:
         config, versions = await asyncio.gather(

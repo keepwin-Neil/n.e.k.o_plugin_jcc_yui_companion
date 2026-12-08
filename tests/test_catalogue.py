@@ -29,6 +29,8 @@ def test_season_index_chooses_the_cn_entry_and_rejects_external_paths():
 @pytest.mark.parametrize("response", [
     {**HERO_TABLE, "version": "19.18.1"},
     {**HERO_TABLE, "data": []},
+    {**HERO_TABLE, "data": {}},
+    {**HERO_TABLE, "data": {"invalid": None}},
 ])
 def test_table_rejects_wrong_season_or_shape(response):
     season = catalogue.read_season(CONFIG, [INDEX_ROW])
@@ -36,7 +38,8 @@ def test_table_rejects_wrong_season_or_shape(response):
         catalogue.checked_rows(json.dumps(response), season, "herourl")
 
 
-def test_catalogue_reuses_a_previous_valid_table_when_refresh_fails(monkeypatch):
+@pytest.mark.parametrize("refresh_failure", ["network", "empty_table"])
+def test_catalogue_reuses_a_previous_valid_table_when_refresh_fails(monkeypatch, refresh_failure):
     clock = SimpleNamespace(now=1.0)
     monkeypatch.setattr(catalogue, "time", SimpleNamespace(monotonic=lambda: clock.now))
     hero_url = catalogue.DATA_ROOT + INDEX_ROW["herourl"]
@@ -48,7 +51,9 @@ def test_catalogue_reuses_a_previous_valid_table_when_refresh_fails(monkeypatch)
     def download(url):
         responses.append(url)
         if url == hero_url and clock.now > catalogue.REFRESH_SECONDS:
-            raise OSError("simulated unavailable datasource")
+            if refresh_failure == "network":
+                raise OSError("simulated unavailable datasource")
+            return json.dumps({**HERO_TABLE, "data": {}})
         return fixtures[url]
 
     monkeypatch.setattr(catalogue, "download", download)

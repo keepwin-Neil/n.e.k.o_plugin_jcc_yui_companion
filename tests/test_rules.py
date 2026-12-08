@@ -105,7 +105,7 @@ def test_traits_count_distinct_units_and_show_the_bench_upgrade():
 
 
 def test_star_based_trait_keeps_unknown_stars_as_a_range():
-    season = Season("测试赛季", "19", "S20", "1.0", "", {})
+    season = Season("测试赛季", "19", "S20", "19.19.1", "", {})
     data = {
         "herourl": {"101": {"name": "弈子甲", "species": 1, "heroType": 0, "showHeroTag": 1}},
         "raceurl": {"1": {"name": "K/DA", "numList": "2|4", "prefix": "总星级"}},

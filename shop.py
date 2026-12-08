@@ -2,8 +2,9 @@
 
 from collections import defaultdict
 
+from .catalogue import clean
+from .catalogue_entries import NameKey, canonical_name, normalize
 from .chase import MIN_REFRESH_BUDGET, ready_bench_move
-from .knowledge import canonical_name, clean, normalize
 
 SHOP_SIZE = 5
 SHOP_SCHEMA = {
@@ -43,15 +44,15 @@ def clean_shop(value: list) -> tuple[dict, ...]:
     return tuple(offers)
 
 
-def completing_offers(facts: dict) -> list[dict]:
+def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> list[dict]:
     plan = facts.get("chase", {})
     target = plan.get("target_stars")
-    target_name = canonical_name(plan.get("champion", ""))
-    pairs = {canonical_name(name) for name in facts.get("pairs", ())}
+    target_name = name_key(plan.get("champion", ""))
+    pairs = {name_key(name) for name in facts.get("pairs", ())}
     groups = defaultdict(list)
     for card in facts.get("shop", ()):
         if not card.get("form"):
-            groups[canonical_name(card["name"])].append(card)
+            groups[name_key(card["name"])].append(card)
     offers = []
     for name, cards in groups.items():
         if name in pairs:
@@ -63,11 +64,11 @@ def completing_offers(facts: dict) -> list[dict]:
     return offers
 
 
-def price_offers(offers: list[dict], catalogue_prices: dict[str, int]) -> list[dict]:
+def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_key: NameKey = canonical_name) -> list[dict]:
     priced = []
     for offer in offers:
         name = offer["cards"][0]["name"]
-        reference = catalogue_prices.get(canonical_name(name))
+        reference = catalogue_prices.get(name_key(name))
         prices = [(card.get("cost", reference), "cost" not in card) for card in offer["cards"]]
         known = sorted((price, estimated) for price, estimated in prices if price is not None)
         selected = known[:offer["need"]]

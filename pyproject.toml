@@ -1,7 +1,9 @@
 [project]
 name = "jcc-yui-companion"
-version = "0.9.31"
+version = "0.9.32"
 description = "A N.E.K.O. companion plugin for the Windows PC version of 金铲铲之战."
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = ["N.E.K.O"]

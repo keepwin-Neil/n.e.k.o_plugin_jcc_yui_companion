@@ -94,6 +94,10 @@ TOOL_PARAMETERS = {
             "type": "object",
             "properties": {
                 "round": {"type": "string", "description": "当前回合，例如 4-2。"},
+                "round_corrected": {
+                    "type": "boolean",
+                    "description": "玩家明确纠正本局的当前回合时填 true，并在 round 填正确回合。回看旧回合时用 review。",
+                },
                 **{
                     key: {"type": "integer", "minimum": low, "maximum": high, "description": description}
                     for key, (low, high, description) in NUMBERS.items()
@@ -220,6 +224,8 @@ def clean_snapshot(value: object) -> dict:
     cleaned = {}
     if match_round := clean_round(value.get("round")):
         cleaned["round"] = match_round
+        if value.get("round_corrected") is True:
+            cleaned["round_corrected"] = True
     for key, (low, high, _) in NUMBERS.items():
         value_for_field = value.get(key)
         if type(value_for_field) is int and low <= value_for_field <= high:

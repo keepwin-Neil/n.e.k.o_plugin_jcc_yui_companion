@@ -4,6 +4,8 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. The panel follows the language selected in N.E.K.O.
 
+**采集边界**。插件只截取已识别的前台金铲铲游戏窗口，不读取游戏进程内存，不向游戏进程注入代码，也不模拟键盘输入、鼠标点击或拖拽。使用前请核对游戏规则，反作弊判定及账号处罚风险由使用者自行承担。
+
 审核说明包含所需权限、数据去向和复测步骤。[审核说明](REVIEW.md)
 
 ## 安装
@@ -42,6 +44,8 @@
 - 「我有金克丝、希瓦娜、一把弓和一根大棒。照这赛季的攻略，我可以走哪套？」Yui 会比较官网阵容里与你手牌、装备匹配的位置。
 
 切到下一轮后，可以直接告诉她新回合和最新血量、金币。短时间内会记住你已确认的对局事实。结束陪伴会清掉这些事实。聊假设题时，可以先说「假设有一局」，方便 Yui 把它和正在打的这一局分开。看图时请她帮忙判断，Yui 会结合这次看清的内容给建议。
+
+刚说错回合时，可以说「刚才报错了，现在是 4-2」，Yui 会用订正后的回合继续，并保留更早的复盘。下一局开始时说「我开新一局了」。
 
 「我的扎克差一张两星，商店有一张，卖 4 金。现在 32 金，帮我看看该买还是搜。」YUI 会先判断直接拿下升星牌能不能守住预算，再考虑免费上替补、搜牌和升人口。要看升人口能多开哪档羁绊，可以报完整上场名单、备战席和升级还差多少金币。买牌或刷新后告诉她一声，商店信息也会在换回合或约 20 秒后过期。截图和你刚报的血量或金币有出入时，只有结论受影响才会问你确认。
 
@@ -156,8 +160,19 @@
 
 ## 源码入口
 
-- 猫娘计划加载 `__init__.py`。陪伴状态在 `companion.py`，五项聊天工具的说明和注册在 `tool_registration.py`。
+- 猫娘计划加载 `__init__.py`。陪伴状态在 `companion.py`，五项聊天工具在 `tool_registration.py` 注册。
+- `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存五项工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
 - 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，桌宠鼠标放行在 `desktop_input.py`。
 - 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`screen_context.py` 负责截图归属、时效和哪些信息能进入本局记忆，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
-- `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 维护名称、别名和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
+- `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
 - `equipment_rules.py` 核对装备适配和合成条件，`equipment.py` 给手头的装备排分配和合成顺序。
+
+## 换赛季和版本时怎么维护
+
+1. 从官网索引核对玩法编号、赛季编号和图鉴版本。三项与 `season_rules.py` 的记录均吻合时，插件才使用对应的手工规则和俗称。尚未核对的版本仍可查询官网名称、效果和配方，并按玩家确认的实际强化面板回答。
+2. 在 `season_rules.py` 为确认的新版本加一条记录。逐项核对客串羁绊和可客串名单、占多格与按星级计数的羁绊、重点回蓝装备、弈子和装备的俗称、强化回合与奇遇改档条件，以及有出处的牌库基数。记录引用来源，只填已经核实的规则。
+3. 更新 `tests/test_season_rules.py` 的版本和羁绊、装备、俗称用例。涉及回合或牌库数据时同步补 `tests/test_augment_pool.py` 和 `tests/test_pool.py`，保留未知版本的回归。
+
+## 许可证
+
+本仓库的插件代码采用 Apache-2.0，版权归 mengxin-glitch（2026）。[许可证](LICENSE)

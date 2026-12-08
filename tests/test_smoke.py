@@ -32,6 +32,17 @@ def test_review_permissions_and_defaults() -> None:
     ]
 
 
+def test_license_and_version_match_between_repository_and_manifest() -> None:
+    manifest_text = (ROOT / "plugin.toml").read_text(encoding="utf-8")
+    manifest = tomllib.loads(manifest_text)["plugin"]
+    metadata = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert manifest["version"] == metadata["version"]
+    assert metadata["license"] == "Apache-2.0"
+    assert f"# SPDX-License-Identifier: {metadata['license']}" in manifest_text.splitlines()
+    assert metadata["license-files"] == ["LICENSE"]
+    assert "Version 2.0, January 2004" in (ROOT / "LICENSE").read_text(encoding="utf-8")
+
+
 def test_game_window_needs_matching_executable() -> None:
     game = r"C:\Games\金铲铲之战\game\x64\package\jkchess_hd.exe"
     browser = r"C:\Program Files\Browser\browser.exe"

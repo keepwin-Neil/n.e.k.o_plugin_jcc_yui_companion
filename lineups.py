@@ -6,7 +6,8 @@ import json
 from collections import Counter
 
 from .catalogue import WEBSITE, Season, clean
-from .catalogue_entries import ALIASES, Record, canonical_name, equipment_recipe, normalize
+from .catalogue_entries import NameKey, Record, canonical_name, equipment_recipe, normalize
+from .season_rules import rules_for
 
 
 def lineup_detail(row: dict) -> dict:
@@ -21,6 +22,7 @@ def lineup_detail(row: dict) -> dict:
 
 def lineup_records(rows: dict, heroes: dict, equipment: dict, season: Season) -> list[Record]:
     records = []
+    aliases = rules_for(season).aliases
     for lineup_id, row in rows.items():
         detail = lineup_detail(row)
         if not (name := clean(detail.get("line_name"))):
@@ -62,47 +64,47 @@ def lineup_records(rows: dict, heroes: dict, equipment: dict, season: Season) ->
             "carries": carries[:5],
             **strategy,
         }, tuple(carry["hero"] for carry in carries) + tuple(
-            alias for carry in carries for alias in ALIASES.get(carry["hero"], ())
+            alias for carry in carries for alias in aliases.get(carry["hero"], ())
         )))
     return records
 
 
-def fit_lineups(records: list[Record], equipment: dict, board: dict) -> list[dict]:
+def fit_lineups(records: list[Record], equipment: dict, board: dict, *, name_key: NameKey = canonical_name) -> list[dict]:
     """Find published guides with concrete matches to the reported board."""
-    units = {canonical_name(name) for name in board.get("units", ())}
-    units.update(canonical_name(name) for name in board.get("pairs", ()))
+    units = {name_key(name) for name in board.get("units", ())}
+    units.update(name_key(name) for name in board.get("pairs", ()))
     for location in ("board", "bench"):
-        units.update(canonical_name(member["name"]) for member in board.get(location, ()))
-    items = Counter(canonical_name(name) for name in board.get("items", ()))
-    components = Counter(canonical_name(name) for name in board.get("components", ()))
+        units.update(name_key(member["name"]) for member in board.get(location, ()))
+    items = Counter(name_key(name) for name in board.get("items", ()))
+    components = Counter(name_key(name) for name in board.get("components", ()))
     targets = [normalize(name) for name in board.get("targets", ())]
     recipes = {
-        canonical_name(row["name"]): recipe
+        name_key(row["name"]): recipe
         for row in equipment.values()
         if isinstance(row.get("name"), str) and (recipe := equipment_recipe(row, equipment))
     }
     ranked = []
     for record in records:
-        matched_units = [name for name in record.facts["units"] if canonical_name(name) in units]
+        matched_units = [name for name in record.facts["units"] if name_key(name) in units]
         requested = any(record.score(target) for target in targets)
         best_score = -1
         best_fit = None
         for carry in record.facts["carries"]:
             name = carry["hero"]
-            carry_present = canonical_name(name) in units
+            carry_present = name_key(name) in units
             usable_items = items.copy()
             remaining_components = components.copy()
             ready = []
             craftable = []
             unconfirmed = []
             for item in carry["items"]:
-                key = canonical_name(item)
+                key = name_key(item)
                 if usable_items[key] > 0:
                     usable_items[key] -= 1
                     ready.append(item)
                     continue
                 recipe = recipes.get(key)
-                required = Counter(canonical_name(part) for part in recipe or ())
+                required = Counter(name_key(part) for part in recipe or ())
                 if required and all(remaining_components[part] >= count for part, count in required.items()):
                     remaining_components.subtract(required)
                     craftable.append({"item": item, "recipe": recipe})

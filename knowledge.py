@@ -5,10 +5,20 @@ from __future__ import annotations
 import re
 
 from .catalogue import WEBSITE, OfficialCatalogue, Season, clean
-from .catalogue_entries import AUGMENT_RARITY, CATEGORY_LABELS, Record, equipment_recipe, match_augments, normalize
+from .catalogue_entries import (
+    AUGMENT_RARITY,
+    CATEGORY_LABELS,
+    Record,
+    catalogue_cost,
+    equipment_recipe,
+    match_augments,
+    name_key_for,
+    normalize,
+)
 from .catalogue_entries import augment_name_key as augment_name_key
 from .catalogue_entries import canonical_name as canonical_name
 from .lineups import fit_lineups, lineup_records
+from .season_rules import rules_for
 
 CATEGORY_RESOURCES = {
     "hero": ("herourl", "raceurl", "joburl"),
@@ -53,6 +63,7 @@ TOOL_PARAMETERS = {
 
 def hero_records(rows: dict, affiliations: dict, season: Season, stars: int | None) -> list[Record]:
     records = []
+    aliases = rules_for(season).aliases
     stars = stars or 1
     identification = f"{season.mode},{season.season_id},{season.version}"
     for hero_id, hero in rows.items():
@@ -70,14 +81,14 @@ def hero_records(rows: dict, affiliations: dict, season: Season, stars: int | No
         records.append(Record("hero", name, season.urls["herourl"], {
             "reference_url": f"{WEBSITE}#/heroDetail/{identification}/{hero_id[1:]}",
             "stars": stars,
-            "cost": hero.get("price"),
+            "cost": catalogue_cost(rows.get("1" + hero_id[1:], {})) or hero.get("price"),
             "traits": traits,
             "ability": clean(hero.get("skillName")),
             "effect": clean(hero.get("skillDesc"))[:550],
             "health": hero.get("initHP"),
             "starting_mana": hero.get("initMP"),
             "max_mana": hero.get("maxMP"),
-        }))
+        }, aliases.get(name, ())))
     return records
 
 
@@ -149,6 +160,7 @@ def reference_records(category: str, data: dict[str, dict], season: Season, star
         return lineup_records(data["lineup"], data["herourl"], data["equipurl"], season)
 
     records = []
+    aliases = rules_for(season).aliases if category == "equipment" else {}
     trait_index = trait_effect_index(data.get("traiturl", {})) if category == "trait" else {}
     website_section = {"trait": "synergy", "equipment": "quipment", "augment": "hex"}[category]
     for resource in CATEGORY_RESOURCES[category]:
@@ -180,7 +192,7 @@ def reference_records(category: str, data: dict[str, dict], season: Season, star
             records.append(Record(category, name, season.urls[resource], {
                 "reference_url": WEBSITE + "#/" + website_section,
                 **facts,
-            }))
+            }, aliases.get(name, ())))
     return records
 
 
@@ -212,7 +224,7 @@ class OfficialKnowledge(OfficialCatalogue):
         if category == "lineup":
             result["basis"] = "金铲铲官网刊载的阵容攻略"
             if board is not None:
-                options = fit_lineups(records, data["equipurl"], board)
+                options = fit_lineups(records, data["equipurl"], board, name_key=name_key_for(season))
                 return {**result, "options": options, "status": "ok" if options else "not_found"}
             if not names:
                 entries = [record.result() for record in records[:3]]

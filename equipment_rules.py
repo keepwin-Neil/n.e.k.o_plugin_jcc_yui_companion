@@ -7,9 +7,9 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from .catalogue import clean
-from .catalogue_entries import canonical_name, equipment_recipe, normalize
+from .catalogue_entries import NameKey, canonical_name, equipment_recipe, normalize
 from .lineups import lineup_detail
-from .pool import GUIDE_ROOT
+from .season_rules import GUIDE_ROOT
 
 BASIC = "基础装备"
 NORMAL = "成型装备"
@@ -82,7 +82,7 @@ class Champion:
     guides: list[dict]
 
 
-def gear_items(rows: dict) -> tuple[dict[str, Item], dict[str, list[Item]]]:
+def gear_items(rows: dict, name_key: NameKey) -> tuple[dict[str, Item], dict[str, list[Item]]]:
     items = {
         key: Item(name, clean(row.get("type")), clean(row.get("basicDesc")), clean(row.get("desc")),
                   equipment_recipe(row, rows))
@@ -90,16 +90,16 @@ def gear_items(rows: dict) -> tuple[dict[str, Item], dict[str, list[Item]]]:
     }
     names = defaultdict(list)
     for item in items.values():
-        names[canonical_name(item.name)].append(item)
+        names[name_key(item.name)].append(item)
     return items, names
 
 
-def find_item(name: str, names: dict[str, list[Item]]) -> Item | None:
-    key = canonical_name(name)
+def find_item(name: str, names: dict[str, list[Item]], name_key: NameKey = canonical_name) -> Item | None:
+    key = name_key(name)
     matches = names.get(key, ())
     if key.startswith("光明") and not matches:
         root = key.removeprefix("光明").removeprefix("版")
-        matches = names.get("光明版" + canonical_name(root), ())
+        matches = names.get("光明版" + name_key(root), ())
     return matches[0] if len(matches) == 1 else None
 
 
@@ -134,7 +134,7 @@ def loadouts(rows: dict, by_id: dict[str, Item]) -> dict:
 
 
 def champion_profile(hero_id: str, row: dict, form: str, location: str, member: dict, guides: list[dict],
-                     forced_role: str) -> Champion:
+                     forced_role: str, *, name_key: NameKey = canonical_name) -> Champion:
     desc = clean(row.get("skillDesc"))
     mana = clean(row.get("maxMP"))
     max_mana = int(mana) if mana.isdecimal() else 0
@@ -158,7 +158,7 @@ def champion_profile(hero_id: str, row: dict, form: str, location: str, member: 
     role = FRONTLINE if forced_role == "tank" or (is_tank and forced_role != "carry") else MELEE if melee else BACKLINE
     worn = list(member.get("equipment", ()))
     for emblem in member.get("emblems", ()):
-        if not any(canonical_name(name).removesuffix("纹章") == canonical_name(emblem).removesuffix("纹章") for name in worn):
+        if not any(name_key(name).removesuffix("纹章") == name_key(emblem).removesuffix("纹章") for name in worn):
             worn.append(emblem)
     return Champion(
         clean(row.get("name")), hero_id, form, clean(row.get("skillName")), damage, scales,
@@ -169,12 +169,12 @@ def champion_profile(hero_id: str, row: dict, form: str, location: str, member: 
     )
 
 
-def occupied_slots(worn: list[str], names: dict[str, list[Item]]) -> int:
-    return min(3, sum(item.slots if (item := find_item(name, names)) else 1 for name in worn))
+def occupied_slots(worn: list[str], names: dict[str, list[Item]], name_key: NameKey) -> int:
+    return min(3, sum(item.slots if (item := find_item(name, names, name_key)) else 1 for name in worn))
 
 
 def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_utility: set[str],
-                  crit_source: str) -> tuple[int, list[str], int]:
+                  crit_source: str, *, mana_items: frozenset[str] = frozenset()) -> tuple[int, list[str], int]:
     tags = item.tags
     reasons = []
     guide_count = sum(item.name in guide["items"] for guide in champion.guides)
@@ -216,7 +216,7 @@ def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_uti
                 score += 3
                 reasons.append("让技能伤害可以暴击")
     mana = "mana" in tags or bool(re.search(r"法力值缩减|回复共\d+法力值|每次普攻提供\d+额外法力", item.effect))
-    if mana and item.name in {"蓝霸符", "光明版蓝霸符", "朔极之矛", "光明版朔极之矛", "魔蕴", "黎明核心"}:
+    if mana and item.name in mana_items:
         if champion.uses_mana:
             score += 3 + bool(champion.low_mana)
             reasons.append("帮助更频繁施法")
@@ -243,9 +243,9 @@ def equipment_fit(champion: Champion, item: Item, equipped: list[Item], team_uti
     return score, reasons[:4], guide_count
 
 
-def matching_forms(name: str, form: str, roster: dict, traits: dict) -> dict[str, str]:
-    key_name = canonical_name(name)
-    keys = [key for key, row in roster.items() if canonical_name(row["name"]) == key_name]
+def matching_forms(name: str, form: str, roster: dict, traits: dict, name_key: NameKey) -> dict[str, str]:
+    key_name = name_key(name)
+    keys = [key for key, row in roster.items() if name_key(row["name"]) == key_name]
     if len(keys) == 1:
         return {keys[0]: ""}
     if keys:
@@ -279,15 +279,16 @@ def item_supply(item: Item, inventory: Counter, components: Counter,
 
 
 def suggestion(champion: Champion, item: Item, names: dict[str, list[Item]], worn: list[str],
-               inventory: Counter, components: Counter, team_utility: set[str], crit_source: str) -> tuple[int, dict]:
-    equipped = [known for name in worn if (known := find_item(name, names))]
-    occupied = occupied_slots(worn, names)
+               inventory: Counter, components: Counter, team_utility: set[str], crit_source: str,
+               *, name_key: NameKey, mana_items: frozenset[str]) -> tuple[int, dict]:
+    equipped = [known for name in worn if (known := find_item(name, names, name_key))]
+    occupied = occupied_slots(worn, names, name_key)
     free_slots = 3 - occupied if champion.complete or occupied >= 3 else None
     availability, components_used, equipped_component = item_supply(
         item, inventory, components, equipped, occupied + item.slots <= 3,
     )
     additional_slots = item.slots - bool(equipped_component)
-    score, reasons, guides = equipment_fit(champion, item, equipped, team_utility, crit_source)
+    score, reasons, guides = equipment_fit(champion, item, equipped, team_utility, crit_source, mana_items=mana_items)
     wearable = item.supported and occupied + additional_slots <= 3
     if UNIQUE.search(item.effect) and any(known.name == item.name for known in equipped):
         wearable = False

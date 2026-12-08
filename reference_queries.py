@@ -6,9 +6,10 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from .augments import existing_skill_crit, resolve_option
+from .catalogue_entries import catalogue_cost, name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
 from .equipment import analyze as analyze_equipment
-from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, canonical_name, clean, normalize, reference_records
+from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize, reference_records
 from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
@@ -131,16 +132,14 @@ class ReferenceQueries:
         return {**reference, **analyze_synergies(season, data, facts)}
 
     async def shop_prices(self, names: set[str]) -> dict[str, int]:
-        _, data, reference = await self.catalogue.tables(("herourl",))
+        season, data, reference = await self.catalogue.tables(("herourl",))
         if reference.get("stale"):
             return {}
-        matches = {name: [] for name in names}
+        name_key = name_key_for(season)
+        matches: dict[str, list[int]] = {}
         for row in catalogue_roster(data.get("herourl", {})).values():
-            name = canonical_name(clean(row["name"]))
-            if name in matches:
-                price = clean(row.get("price"))
-                matches[name].append(int(price) if price.isdecimal() and 1 <= int(price) <= 20 else None)
-        return {name: prices[0] for name, prices in matches.items() if len(prices) == 1 and prices[0] is not None}
+            matches.setdefault(name_key(clean(row["name"])), []).append(catalogue_cost(row))
+        return {name: prices[0] for name in names if len(prices := matches.get(name_key(name), [])) == 1}
 
     async def augment_reference(self, facts: dict) -> dict:
         options = facts.get("augment_options", [])
@@ -149,25 +148,26 @@ class ReferenceQueries:
         board = facts.get("board", ())
         targets = facts.get("targets", ())
         carry_items = facts.get("carry_items", [])
-        if len(targets) == 1:
-            target = canonical_name(targets[0])
-            carriers = [
-                member for member in board if target in (
-                    canonical_name(member["name"]), normalize(member.get("form", "") + member["name"]),
-                )
-            ]
-            if len(carriers) == 1 and "equipment" in carriers[0]:
-                carry_items = carriers[0]["equipment"]
         tables = ["hexurl"]
         if board:
             tables.extend(SYNERGY_TABLES)
-        if carry_items or any(member_emblems(member) for member in board):
+        if carry_items or any(member_emblems(member) or member.get("equipment") for member in board):
             tables.append("equipurl")
         try:
             async with asyncio.timeout(8):
                 season, data, info = await self.catalogue.tables(tables)
         except TimeoutError:
             season, data, info = None, {}, {"status": "unavailable", "message": "这轮官网强化查询超时。"}
+        name_key = name_key_for(season)
+        if len(targets) == 1:
+            target = name_key(targets[0])
+            carriers = [
+                member for member in board if target in (
+                    name_key(member["name"]), normalize(member.get("form", "") + member["name"]),
+                )
+            ]
+            if len(carriers) == 1 and "equipment" in carriers[0]:
+                carry_items = carriers[0]["equipment"]
         stale = bool(info.get("stale"))
         records = reference_records("augment", data, season, None) if season and "hexurl" in data else []
         picks = [
@@ -176,7 +176,7 @@ class ReferenceQueries:
         reference = {
             **info,
             "entries": [resolve_option(option, records, stale) for option in options],
-            "skill_crit_source": existing_skill_crit(picks, carry_items, data.get("equipurl", {})),
+            "skill_crit_source": existing_skill_crit(picks, carry_items, data.get("equipurl", {}), name_key=name_key),
         }
         reference.pop("answer_guide", None)
         if season and facts.get("board") and all(table in data for table in SYNERGY_TABLES):

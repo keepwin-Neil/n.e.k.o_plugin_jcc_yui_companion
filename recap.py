@@ -49,6 +49,18 @@ class MatchReview:
     def clear(self):
         self._rounds.clear()
 
+    def remove_later_rounds(self, match_round: str) -> set[str]:
+        cutoff = self._round_order(match_round)
+        discarded = set()
+        for key in tuple(self._rounds):
+            if self._round_order(key) > cutoff:
+                discarded.update(map(augment_name_key, self._rounds.pop(key).get("selected_augments", ())))
+        kept = {
+            augment_name_key(name)
+            for record in self._rounds.values() for name in record.get("selected_augments", ())
+        }
+        return discarded - kept
+
     def update(self, match_round: str, values: dict):
         self._rounds.setdefault(match_round, {"round": match_round}).update(values)
         if len(self._rounds) > 12:

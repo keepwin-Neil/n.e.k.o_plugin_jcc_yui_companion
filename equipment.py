@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import partial
 
 from .augments import existing_skill_crit, resolve_option
+from .catalogue_entries import NameKey, canonical_name, name_key_for
 from .equipment_rules import (
     NORMAL,
     champion_profile,
@@ -15,8 +17,9 @@ from .equipment_rules import (
     occupied_slots,
     suggestion,
 )
-from .knowledge import WEBSITE, Season, canonical_name, clean, normalize, reference_records
+from .knowledge import WEBSITE, Season, clean, normalize, reference_records
 from .pool import catalogue_roster
+from .season_rules import rules_for
 
 TABLES = ("herourl", "equipurl", "raceurl", "joburl", "lineup")
 REQUEST_SCHEMA = {
@@ -90,7 +93,7 @@ def resolve_follow_up(request: dict, topic: dict) -> tuple[dict, str]:
     return resolved, ""
 
 
-def equipment_topic(request: dict, reference: dict) -> dict:
+def equipment_topic(request: dict, reference: dict, name_key: NameKey = canonical_name) -> dict:
     if mode := request.get("other_mode"):
         return {"other_mode": mode}
     topic = {key: request[key] for key in ("champion", "form", "role") if key in request}
@@ -109,13 +112,16 @@ def equipment_topic(request: dict, reference: dict) -> dict:
     if not options and len(builds) == 1 and builds[0]["builds"]:
         options = builds[0]["builds"][0]["items"]
     if options:
-        distinct = {canonical_name(name): name for name in options}
+        distinct = {name_key(name): name for name in options}
         topic["options"] = list(distinct.values())[:3]
     return topic
 
 
 def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -> tuple[dict, dict]:
-    by_id, names = gear_items(data["equipurl"])
+    name_key = name_key_for(season)
+    by_id, names = gear_items(data["equipurl"], name_key)
+    get_item = partial(find_item, names=names, name_key=name_key)
+    score_item = partial(suggestion, name_key=name_key, mana_items=rules_for(season).mana_items)
     roster = catalogue_roster(data["herourl"])
     guides = loadouts(data.get("lineup", {}), by_id)
     traits = data.get("raceurl", {}) | data.get("joburl", {})
@@ -129,25 +135,25 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         "lineup_source_url": season.urls.get("lineup") if "lineup" in data else None,
     }
     known = [(member, location) for location in ("board", "bench") for member in facts.get(location, ())]
-    known_keys = {canonical_name(member["name"]) for member, _ in known}
-    known.extend(({"name": name}, "owned") for name in facts.get("units", ()) if canonical_name(name) not in known_keys)
+    known_keys = {name_key(member["name"]) for member, _ in known}
+    known.extend(({"name": name}, "owned") for name in facts.get("units", ()) if name_key(name) not in known_keys)
     requested = request.get("champion", "")
     if not requested and not request.get("options") and len(facts.get("targets", ())) == 1:
         target = facts["targets"][0]
-        if any(canonical_name(row["name"]) == canonical_name(target) for row in roster.values()):
+        if any(name_key(row["name"]) == name_key(target) for row in roster.values()):
             requested = target
     opts = request.get("options", [])
-    requested_items = {item.name: item for name in opts if (item := find_item(name, names))}
+    requested_items = {item.name: item for name in opts if (item := get_item(name))}
     if opts and len(requested_items) < len(opts):
-        if unmatched := [name for name in opts if not find_item(name, names)]:
+        if unmatched := [name for name in opts if not get_item(name)]:
             info["unmatched_items"] = unmatched
 
     resolved = [
-        (member, location, matching_forms(member["name"], member.get("form", ""), roster, forms))
+        (member, location, matching_forms(member["name"], member.get("form", ""), roster, forms, name_key))
         for member, location in known
     ]
     if requested:
-        requested_forms = matching_forms(requested, request.get("form", ""), roster, forms)
+        requested_forms = matching_forms(requested, request.get("form", ""), roster, forms, name_key)
         candidates = [
             (member, location, {key: label for key, label in matches.items() if key in requested_forms})
             for member, location, matches in resolved if matches.keys() & requested_forms.keys()
@@ -158,7 +164,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         candidates = [
             ({"name": name}, "reference", {key: label})
             for name in dict.fromkeys(row["name"] for row in roster.values())
-            for key, label in matching_forms(name, "", roster, forms).items()
+            for key, label in matching_forms(name, "", roster, forms, name_key).items()
         ]
     else:
         question = "你想给哪名弈子配装备，或者想知道哪件给谁？"
@@ -174,11 +180,12 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         hero_id, form = next(iter(matches.items()))
         if requested and len(candidates) == 1 and "equipment" not in member and facts.get("carry_items"):
             target = facts.get("targets", ())
-            if len(target) == 1 and canonical_name(target[0]) == canonical_name(roster[hero_id]["name"]):
+            if len(target) == 1 and name_key(target[0]) == name_key(roster[hero_id]["name"]):
                 member = {**member, "equipment": facts["carry_items"]}
         profile = champion_profile(
             hero_id, roster[hero_id], form, location, member, guides.get(hero_id, []),
             request.get("role", "") if requested else "",
+            name_key=name_key,
         )
         champions.append(profile)
     if ambiguous and (requested or not champions):
@@ -193,11 +200,11 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
     if opts and not requested_items:
         return info, {"priority": "equipment_clarify", "question": "能说一下装备面板上的全名吗？"}
 
-    inventory = Counter(item.name for name in facts.get("items", ()) if (item := find_item(name, names)))
-    components = Counter(item.name for name in facts.get("components", ()) if (item := find_item(name, names)))
+    inventory = Counter(item.name for name in facts.get("items", ()) if (item := get_item(name)))
+    components = Counter(item.name for name in facts.get("components", ()) if (item := get_item(name)))
     team_utility = {
         flag for member, place in known if place == "board"
-        for name in member.get("equipment", ()) if (item := find_item(name, names))
+        for name in member.get("equipment", ()) if (item := get_item(name))
         for flag in item.utility
     }
     picks = facts.get("augment_picks", ())
@@ -219,12 +226,12 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
             builds = list(distinct.values())[:2]
             if not builds:
                 options = [(score, choice) for item in items_to_rank if item.kind == NORMAL
-                           for score, choice in [suggestion(
+                           for score, choice in [score_item(
                                champion, item, names, champion.worn, inventory, components, team_utility, crit_source,
                            )] if choice["wearable"] and score >= 3]
                 options.sort(key=lambda pair: pair[0], reverse=True)
                 builds = [{"items": [choice["item"] for _, choice in options[:3]], "basis": "按技能和装备效果推断"}]
-            occupied = occupied_slots(champion.worn, names)
+            occupied = occupied_slots(champion.worn, names, name_key)
             info["builds"].append({
                 "champion": champion.name, "form": champion.form, "role": champion.role, "skill": champion.skill,
                 "equipped": champion.worn, "builds": builds,
@@ -235,7 +242,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
     ranked = []
     if opts:
         ranked = [
-            suggestion(champion, item, names, champion.worn, inventory, components, team_utility, crit_source)
+            score_item(champion, item, names, champion.worn, inventory, components, team_utility, crit_source)
             for champion in champions for item in items_to_rank
         ]
         ranked.sort(
@@ -260,7 +267,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
                 if not champion.complete and worn_now[index] != champion.worn:
                     continue
                 for item in items_to_rank:
-                    score, option = suggestion(
+                    score, option = score_item(
                         champion, item, names, worn_now[index], budget_inventory, budget_components, covered, crit_source,
                     )
                     if option["availability"] == "reference" or not option["wearable"] or score < 3:
@@ -280,7 +287,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
                 budget_components.subtract(option["components_used"])
                 if equipped_component := option.get("equipped_component"):
                     worn_now[index] = [
-                        name for name in worn_now[index] if canonical_name(name) != canonical_name(equipped_component)
+                        name for name in worn_now[index] if name_key(name) != name_key(equipped_component)
                     ]
             worn_now[index].append(item.name)
             covered.update(item.utility)

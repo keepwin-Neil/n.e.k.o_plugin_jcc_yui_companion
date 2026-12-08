@@ -4,24 +4,9 @@ from collections import Counter
 
 from .augments import OPTIONS_SCHEMA
 from .knowledge import AUGMENT_RARITY, Record, Season, augment_name_key, match_augments, normalize
+from .season_rules import rules_for
 
 TIERS = tuple(AUGMENT_RARITY.values())
-PATCH = ("19", "S20", "19.19.1")
-OFFER_ROUNDS = ("2-1", "3-2", "4-2")
-ROUND_SOURCE = "https://www.dataj.cc/hex"
-ENCOUNTER_SOURCE = "https://game.gtimg.cn/images/lol/act/jkzlk/js/19/19.19.1-S20/galaxy.js"
-
-# The versioned Tencent encounter descriptions specify the first, last, or every offer.
-ENCOUNTERS = {
-    "彩彩彩之旅": (OFFER_ROUNDS, "棱彩"),
-    "棱彩之旅": (OFFER_ROUNDS, "棱彩"),
-    "金金金之旅": (OFFER_ROUNDS, "金色"),
-    "棱彩前奏": (("2-1",), "棱彩"),
-    "黄金前奏": (("2-1",), "金色"),
-    "棱彩终章": (("4-2",), "棱彩"),
-    "黄金终章": (("4-2",), "金色"),
-}
-NEXT_TIER_MODIFIERS = frozenset(map(augment_name_key, ("强化之能量", "高级贷款", "高级贷款+")))
 
 TOOL_PARAMETERS = {
     "type": "object",
@@ -91,9 +76,9 @@ TOOL_PARAMETERS = {
 UNKNOWN_WITHIN_TIER = "官网图鉴没有公布逐回合出现表，同档强化还要看各自的出场条件。"
 
 
-def previous_offer_round(round_: str) -> str | None:
-    if round_ in OFFER_ROUNDS[1:]:
-        return OFFER_ROUNDS[OFFER_ROUNDS.index(round_) - 1]
+def previous_offer_round(round_: str, rounds: tuple[str, ...]) -> str | None:
+    if round_ in rounds[1:]:
+        return rounds[rounds.index(round_) - 1]
     return None
 
 
@@ -228,7 +213,8 @@ def excluded_groups(records: list[Record], offered_tier: str, list_all: bool) ->
 def report(season: Season, records: list[Record], round_: str, *, queries: tuple[dict, ...],
            panel: list[dict], offer_rarity: str | None, encounter: str, previous_augment: str,
            previous_picks: list[str], list_all: bool, observations: list[dict] | None = None) -> dict:
-    verified_patch = (season.mode, season.season_id, season.version) == PATCH
+    patch = rules_for(season)
+    rounds = patch.offer_rounds
     observations = observations or []
     result = {
         "round": round_,
@@ -236,10 +222,10 @@ def report(season: Season, records: list[Record], round_: str, *, queries: tuple
         "catalogue_url": records[0].source_url,
         "within_tier_note": UNKNOWN_WITHIN_TIER,
     }
-    if verified_patch:
-        result["source_url"] = ROUND_SOURCE
-        result["scheduled_offer_rounds"] = list(OFFER_ROUNDS)
-        if round_ not in OFFER_ROUNDS:
+    if rounds:
+        result["source_url"] = patch.round_source
+        result["scheduled_offer_rounds"] = list(rounds)
+        if round_ not in rounds:
             if panel or offer_rarity or observations:
                 return {
                     **result, "status": "conflicting_offer",
@@ -248,19 +234,18 @@ def report(season: Season, records: list[Record], round_: str, *, queries: tuple
                 }
             return {
                 **result, "status": "no_offer", "coverage": "scheduled_offer",
-                "message": f"{round_} 没有常规强化三选一。这版通常在 2-1、3-2、4-2 选强化。",
+                "message": f"{round_} 没有常规强化三选一。这版通常在 {'、'.join(rounds)} 选强化。",
             }
 
     observed_tiers = set()
-    if verified_patch:
-        observed_tiers = panel_tiers(panel, records)
-        if not observed_tiers and not offer_rarity:
-            observed_tiers = panel_tiers(observations, records)
+    observed_tiers = panel_tiers(panel, records)
+    if not observed_tiers and not offer_rarity:
+        observed_tiers = panel_tiers(observations, records)
     locked_tier = None
-    if verified_patch and (lock := ENCOUNTERS.get(encounter)) and round_ in lock[0]:
+    if (lock := patch.encounters.get(encounter)) and round_ in lock[0]:
         locked_tier = lock[1]
         result["encounter"] = encounter
-        result["encounter_source_url"] = ENCOUNTER_SOURCE
+        result["encounter_source_url"] = patch.encounter_source
     tiers = observed_tiers | ({offer_rarity} if offer_rarity else set())
     if len(tiers) > 1:
         return {
@@ -276,24 +261,25 @@ def report(season: Season, records: list[Record], round_: str, *, queries: tuple
         result["rarity_basis"] = "已确认的档位" if offer_rarity else "本局该回合已记录的面板"
     elif locked_tier:
         offered_tier = locked_tier
-        previous_round = previous_offer_round(round_)
+        previous_round = previous_offer_round(round_, rounds)
         if previous_round:
             result["previous_augment_round"] = previous_round
         picks = [previous_augment] if previous_augment else previous_picks
         confirmed_pick = picks[0] if previous_round and len(picks) == 1 else ""
         known_previous = confirmed_pick and exact_panel_records({"name": confirmed_pick}, records)
+        changes_tier = augment_name_key(confirmed_pick) in set(map(augment_name_key, patch.next_tier_modifiers))
         if known_previous:
             result["previous_augment"] = confirmed_pick
         if not previous_round:
             result["offer_rarity"] = locked_tier
             result["rarity_basis"] = "开场奇遇"
-        elif known_previous and augment_name_key(confirmed_pick) not in NEXT_TIER_MODIFIERS:
+        elif known_previous and not changes_tier:
             result["offer_rarity"] = locked_tier
             result["rarity_basis"] = "开场奇遇与上一轮已选强化"
         else:
             conditional = True
             result["expected_rarity"] = locked_tier
-            if known_previous and augment_name_key(confirmed_pick) in NEXT_TIER_MODIFIERS:
+            if known_previous and changes_tier:
                 result["message"] = (
                     f"{encounter}给本轮设的是{locked_tier}。"
                     f"{previous_round} 选的{confirmed_pick}会改下一次强化的档位，本轮请以实际面板为准。"

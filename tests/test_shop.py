@@ -1,0 +1,60 @@
+import asyncio
+from unittest.mock import AsyncMock, Mock
+
+from plugin.plugins.jcc_yui_companion.catalogue import Season
+from plugin.plugins.jcc_yui_companion.knowledge import hero_records
+from plugin.plugins.jcc_yui_companion.pool import report
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
+from plugin.plugins.jcc_yui_companion.shop import compare_turn, completing_offers, price_offers
+
+SAVE = {"priority": "save"}
+
+
+def test_shop_counts_neither_same_name_wrong_form_nor_unconfirmed_price_as_a_match():
+    facts = {
+        "gold": 30,
+        "chase": {"champion": "金克丝", "target_stars": 3, "own": 7, "gold_floor": 20},
+        "shop": [{"name": "金克丝", "cost": 4}, {"name": "金克丝", "cost": 4, "form": "另一形态"}],
+    }
+    assert completing_offers(facts) == []
+    facts["shop"].append({"name": "金克丝"})
+    priced = price_offers(completing_offers(facts), {})
+    assert priced[0]["cost"] is None
+    assert compare_turn(facts, {}, priced, SAVE, SAVE)["priority"] == "clarify"
+
+
+def test_shop_estimates_the_cheapest_confirmed_pair_and_respects_the_gold_floor():
+    facts = {
+        "gold": 30,
+        "chase": {"champion": "金克丝", "target_stars": 3, "own": 7, "gold_floor": 20},
+        "shop": [{"name": "金克丝"}, {"name": "金克丝", "cost": 5}, {"name": "金克丝", "cost": 3}],
+    }
+    priced = price_offers(completing_offers(facts), {"金克丝": 4})
+    result = compare_turn(facts, {}, priced, SAVE, SAVE)
+    assert (result["priority"], result["copies_to_buy"], result["estimated_spend_gold"]) == ("buy_upgrade", 2, 7)
+    assert "spend_gold" not in result
+    assert compare_turn({**facts, "gold": 26}, {}, priced, SAVE, SAVE)["priority"] == "clarify"
+
+    facts["shop"] = [{"name": "金克丝", "cost": 4}, {"name": "金克丝", "cost": 4}]
+    priced = price_offers(completing_offers(facts), {"金克丝": 1})
+    assert compare_turn(facts, {}, priced, SAVE, SAVE)["spend_gold"] == 8
+    assert compare_turn({**facts, "gold": 27}, {}, priced, SAVE, SAVE)["priority"] == "hold_shop_offer"
+
+
+def test_shop_estimate_and_guide_use_the_same_one_star_cost_tier():
+    season = Season("测试赛季", "19", "S20", "19.19.1", "", {"herourl": "https://example.invalid/heroes"})
+    rows = {
+        "17550": {"name": "纳什男爵", "heroType": 0, "showHeroTag": 1, "price": 5, "sellPrice": 7},
+        "27550": {"name": "纳什男爵", "heroType": 0, "showHeroTag": 1, "price": 5, "sellPrice": 20},
+    }
+    data = {"herourl": rows}
+    args = {"champion": "纳什男爵", "cost": None, "own": None, "opponents": None,
+            "starting_copies": None, "target_stars": None}
+    refs = ReferenceQueries(Mock())
+    refs.catalogue.tables = AsyncMock(return_value=(season, data, {"stale": False}))
+
+    assert report(season, data, **args)["cost"] == 7
+    assert hero_records(rows, {}, season, 2)[0].facts["cost"] == 7
+    assert asyncio.run(refs.shop_prices({"纳什男爵"})) == {"纳什男爵": 7}
+    refs.catalogue.tables.return_value = (season, data, {"stale": True})
+    assert asyncio.run(refs.shop_prices({"纳什男爵"})) == {}

@@ -5,16 +5,10 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from .knowledge import WEBSITE, Season, canonical_name, clean
+from .catalogue import Season, clean
+from .catalogue_entries import catalogue_cost, name_key_for
 from .prompts import POOL_GUIDE
-
-RELEASE_NOTES = WEBSITE + "#/news/16683212306413942401"
-GUIDE_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlkauto/json/lineupJson/total/"
-
-# The published guide gives a count for this carry. It does not provide a pool table.
-PUBLISHED_COUNTS = {
-    ("19", "S20", "19.19.1", "14557"): (10, GUIDE_ROOT + "5013.json", "官网刊载的爵士金克丝阵容攻略"),
-}
+from .season_rules import rules_for
 
 HOLDINGS_SCHEMA = {
     "type": "object",
@@ -104,15 +98,6 @@ def reported_pool(champion: str | None, other_mode: str, own: int | None, oppone
     }
 
 
-def catalogue_cost(row: dict) -> int:
-    # The official illustrated guide displays the base variant's sellPrice.
-    for field in ("sellPrice", "price"):
-        value = clean(row.get(field))
-        if value.isdecimal() and int(value) > 0:
-            return int(value)
-    return 0
-
-
 def catalogue_roster(rows: dict) -> dict[str, dict]:
     return {
         hero_id: row for hero_id, row in rows.items()
@@ -125,6 +110,8 @@ def report(
     season: Season, data: dict[str, dict], *, champion: str | None, cost: int | None,
     own: int | None, opponents: int | None, starting_copies: int | None, target_stars: int | None,
 ) -> dict:
+    patch = rules_for(season)
+    name_key = name_key_for(season)
     roster = catalogue_roster(data["herourl"])
     counts = Counter(catalogue_cost(row) for row in roster.values())
     result = {
@@ -136,12 +123,12 @@ def report(
         ],
         "catalog_source_url": season.urls["herourl"],
     }
-    if (season.mode, season.season_id, season.version) == ("19", "S20", "19.19.1"):
-        result["season_release_notes"] = RELEASE_NOTES
+    if patch.release_notes:
+        result["season_release_notes"] = patch.release_notes
     if not champion:
         published_counts = []
-        for (mode, season_id, version, hero_id), (total, url, label) in PUBLISHED_COUNTS.items():
-            if (mode, season_id, version) != (season.mode, season.season_id, season.version) or hero_id not in roster:
+        for hero_id, (total, url, label) in patch.pool_counts.items():
+            if hero_id not in roster:
                 continue
             row = roster[hero_id]
             price = catalogue_cost(row)
@@ -153,8 +140,9 @@ def report(
         result["published_counts"] = published_counts
 
     if champion:
+        name = name_key(champion)
         candidates = [
-            (hero_id, row) for hero_id, row in roster.items() if canonical_name(row["name"]) == canonical_name(champion)
+            (hero_id, row) for hero_id, row in roster.items() if name_key(row["name"]) == name
         ]
         if not candidates:
             return {**result, "status": "not_found", "message": f"本赛季官网图鉴未查到「{champion}」。"}
@@ -166,7 +154,7 @@ def report(
         hero_id, row = candidates[0]
         result["champion"] = row["name"]
         result["cost"] = catalogue_cost(row)
-        reference = PUBLISHED_COUNTS.get((season.mode, season.season_id, season.version, hero_id))
+        reference = patch.pool_counts.get(hero_id)
         mission = data.get("missionurl", {}).get(hero_id, {})
         tasks = mission.get("mission", ())
         if isinstance(tasks, list):

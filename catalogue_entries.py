@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
-from .catalogue import clean
+from .catalogue import Season, clean
+from .season_rules import rules_for
 
 CATEGORY_LABELS = {
     "hero": "弈子",
@@ -16,43 +19,7 @@ CATEGORY_LABELS = {
     "augment": "强化符文",
     "lineup": "阵容攻略",
 }
-ALIASES = {
-    "鬼索的狂暴之刃": ("羊刀", "鬼索"),
-    "朔极之矛": ("青龙刀",),
-    "斯塔缇克电刃": ("电刀",),
-    "无尽之刃": ("无尽",),
-    "珠光护手": ("法爆",),
-    "无用大棒": ("大棒",),
-    "女神之泪": ("眼泪",),
-    "反曲之弓": ("反曲弓", "弓"),
-    "暴风之剑": ("暴风大剑", "大剑", "剑"),
-    "锁子甲": ("锁甲", "护甲"),
-    "负极斗篷": ("斗篷", "魔抗"),
-    "巨人腰带": ("腰带",),
-    "最后的轻语": ("轻语",),
-    "石像鬼石板甲": ("板甲", "石像鬼"),
-    "狂徒铠甲": ("狂徒",),
-    "棘刺背心": ("反甲",),
-    "巨龙之爪": ("龙牙",),
-    "蓝霸符": ("蓝 buff", "蓝霸"),
-    "班克斯的魔法帽": ("帽子", "大帽"),
-    "巨人捕手": ("巨杀",),
-    "锐利之刃": ("杀人剑",),
-    "海克斯科技枪刃": ("科技枪",),
-    "汲取剑": ("饮血", "饮血剑"),
-    "日炎斗篷": ("日炎",),
-    "莫雷洛秘典": ("鬼书",),
-    "秘法手套": ("偷偷", "窃贼手套"),
-    "努努和威朗普": ("努努",),
-    "崔斯特": ("卡牌", "卡牌大师"),
-    "凯尔": ("天使",),
-    "莫德凯撒": ("铁男",),
-    "厄运小姐": ("女枪",),
-    "伊莉丝": ("蜘蛛",),
-    "希瓦娜": ("龙女",),
-    "蕾欧娜": ("日女",),
-    "格雷福斯": ("男枪",),
-}
+NameKey = Callable[[str], str]
 
 
 def normalize(value: str) -> str:
@@ -60,16 +27,27 @@ def normalize(value: str) -> str:
     return re.sub(r"[^a-z0-9\u3400-\u9fff]+", "", text)
 
 
-NORMALIZED_ALIASES = {
-    normalize(alias): normalize(name)
-    for name, aliases in ALIASES.items()
-    for alias in aliases
-}
-
-
-def canonical_name(value: str) -> str:
+def canonical_name(value: str, *, aliases: dict[str, str] | None = None) -> str:
     name = normalize(value)
-    return NORMALIZED_ALIASES.get(name, name)
+    return aliases.get(name, name) if aliases else name
+
+
+def name_key_for(season: Season | None) -> NameKey:
+    aliases = {
+        normalize(alias): normalize(name)
+        for name, names in rules_for(season).aliases.items()
+        for alias in names
+    }
+    return partial(canonical_name, aliases=aliases) if aliases else canonical_name
+
+
+def catalogue_cost(row: dict) -> int:
+    """Read the catalogue's cost tier from a one-star row."""
+    for field in ("sellPrice", "price"):
+        value = clean(row.get(field))
+        if value.isdecimal() and 1 <= int(value) <= 10:
+            return int(value)
+    return 0
 
 
 AUGMENT_RARITY = {"1": "银色", "2": "金色", "3": "棱彩"}
@@ -96,7 +74,7 @@ class Record:
 
     def score(self, query: str) -> int:
         name = normalize(self.name)
-        aliases = [normalize(alias) for alias in (*self.aliases, *ALIASES.get(self.name, ()))]
+        aliases = [normalize(alias) for alias in self.aliases]
         if query == name:
             return 4
         if query in aliases:

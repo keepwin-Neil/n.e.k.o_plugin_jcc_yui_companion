@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, TypeGuard
 
 from .catalogue import clean
-from .catalogue_entries import canonical_name, normalize
+from .catalogue_entries import NameKey, canonical_name, normalize
 from .synergies import MEMBER_LIMITS, MEMBER_SCHEMA, clean_members
 
 if TYPE_CHECKING:
@@ -68,13 +68,13 @@ def clean_screen_context(value: object) -> dict:
     return context
 
 
-def _matches_visible_board(board: list[dict], visible: tuple[dict, ...]) -> bool:
+def _matches_visible_board(board: list[dict], visible: tuple[dict, ...], name_key: NameKey) -> bool:
     remaining = list(board)
     # Match the units with more visible details before name-only matches.
     for seen in sorted(visible, key=len, reverse=True):
-        name = canonical_name(seen["name"])
+        name = name_key(seen["name"])
         for index, remembered in enumerate(remaining):
-            if canonical_name(remembered["name"]) == name and all(
+            if name_key(remembered["name"]) == name and all(
                 remembered.get(key) == value for key, value in seen.items() if key != "name"
             ):
                 remaining.pop(index)
@@ -109,7 +109,7 @@ def clarification_rules(screen: dict, focus: str, *, requested: bool) -> dict | 
     return {"priority": "clarify", "question": question}
 
 
-def screen_facts(screen: dict, snapshot: dict, remembered: dict) -> tuple[dict, bool]:
+def screen_facts(screen: dict, snapshot: dict, remembered: dict, *, name_key: NameKey = canonical_name) -> tuple[dict, bool]:
     """Filter the new facts and annotate the screen when the last full board still applies."""
     view = screen["view"]
     if allowed := SCREEN_FACT_FIELDS.get(view):
@@ -123,7 +123,7 @@ def screen_facts(screen: dict, snapshot: dict, remembered: dict) -> tuple[dict, 
         and snapshot.get("round", remembered.get("round")) == remembered.get("round")
         and all(snapshot[key] == remembered[key] for key in ("level", "open_slots")
                 if key in snapshot and key in remembered)
-        and _matches_visible_board(remembered["board"], snapshot["board"])
+        and _matches_visible_board(remembered["board"], snapshot["board"], name_key)
     )
     if preserve_board:
         screen["board_basis"] = "last_confirmed"

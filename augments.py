@@ -2,6 +2,7 @@
 
 import re
 
+from .catalogue_entries import NameKey
 from .knowledge import AUGMENT_RARITY, Record, augment_name_key, canonical_name, clean, match_augments, normalize
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
 
@@ -78,14 +79,16 @@ def resolve_option(option: dict, records: list[Record], stale: bool) -> dict:
     return {"name": name}
 
 
-def existing_skill_crit(picks: list[dict], gear: list[str], equipment: dict) -> str:
+def existing_skill_crit(
+    picks: list[dict], gear: list[str], equipment: dict, *, name_key: NameKey = canonical_name,
+) -> str:
     for pick in picks:
         if TEAM_SKILL_CRIT.search(pick.get("effect", "")):
             return pick["name"]
-    equipped = {canonical_name(item) for item in gear}
+    equipped = {name_key(item) for item in gear}
     for row in equipment.values():
         name = clean(row.get("name"))
-        if canonical_name(name) in equipped and "【技能暴击】" in clean(row.get("desc")):
+        if name_key(name) in equipped and "【技能暴击】" in clean(row.get("desc")):
             return name
     return ""
 

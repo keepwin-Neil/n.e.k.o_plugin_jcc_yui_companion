@@ -5,9 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from secrets import token_hex
 
+from .catalogue_entries import NameKey, canonical_name
 from .chase import CHASE_TTL, ROUND_BOUND_CHASE_FACTS
 from .equipment import TOPIC_LIFETIME, equipment_topic, resolve_follow_up
-from .knowledge import augment_name_key, canonical_name, normalize
+from .knowledge import augment_name_key, normalize
 from .match_input import (
     CONFLICT_LABELS,
     EQUIPMENT_FACTS,
@@ -61,7 +62,8 @@ class AugmentPanels:
 
 
 class MatchContext:
-    def __init__(self):
+    def __init__(self, name_key: NameKey = canonical_name):
+        self.name_key = name_key
         self._facts: dict[str, Fact] = {}
         self._chase: dict[str, Fact] = {}
         self._round: str | None = None
@@ -96,7 +98,7 @@ class MatchContext:
     def remember_equipment(self, request: dict, reference: dict, called_at: float):
         if self._equipment_topic and called_at < self._equipment_topic[1]:
             return
-        if topic := equipment_topic(request, reference):
+        if topic := equipment_topic(request, reference, self.name_key):
             self._equipment_topic = topic, called_at
 
     def _update_chase(self, changes: dict, source: str, now: float):
@@ -109,7 +111,7 @@ class MatchContext:
         if source == "screen" and champion is None:
             return
         if champion is not None and (
-            previous_champion is None or canonical_name(champion) != canonical_name(previous_champion.value)
+            previous_champion is None or self.name_key(champion) != self.name_key(previous_champion.value)
         ):
             if source == "screen":
                 return
@@ -136,13 +138,19 @@ class MatchContext:
         own = self._chase.get("own")
         target = self._chase.get("champion")
         requested = changes.get("champion")
+        reported_round = snapshot.get("round")
+        if (source == "player" and snapshot.get("round_corrected") is True
+                and reported_round and reported_round != self._round):
+            update = {key: value for key, value in changes.items() if key != "purchase"}
+            self.update({**snapshot, "chase": update}, source, now)
+            self._chase.pop("own", None)
+            return "new_round"
         if (source != "player" or not purchase or not isinstance(own, ChaseHoldings) or not target
-                or (requested and canonical_name(requested) != canonical_name(target.value))):
+                or (requested and self.name_key(requested) != self.name_key(target.value))):
             return "recount"
 
         basis, copies = purchase["basis"], purchase["copies"]
         receipt = (basis, copies)
-        reported_round = snapshot.get("round")
         if reported_round and reported_round != self._round:
             if basis == own.reference and self._round and round_key(reported_round) > round_key(self._round):
                 update = {key: value for key, value in changes.items() if key != "purchase"}
@@ -163,7 +171,8 @@ class MatchContext:
             self._facts.pop("gold", None)
             self._number_conflicts.pop("gold", None)
         if "pairs" not in snapshot and (pairs := self._facts.get("pairs")):
-            remaining = tuple(name for name in pairs.value if canonical_name(name) != canonical_name(target.value))
+            tracked = self.name_key(target.value)
+            remaining = tuple(name for name in pairs.value if self.name_key(name) != tracked)
             self._facts["pairs"] = replace(pairs, value=remaining)
         return "recorded"
 
@@ -199,13 +208,13 @@ class MatchContext:
         ]
 
     def _matching_members(self, update: dict) -> list[tuple[str, int, dict]]:
-        name = canonical_name(update["name"])
+        name = self.name_key(update["name"])
         form = normalize(update.get("form", ""))
         return [
             (location, index, member) for location in MEMBER_LIMITS
             if (not update.get("location") or location == update["location"]) and (fact := self._facts.get(location))
             for index, member in enumerate(fact.value)
-            if canonical_name(member["name"]) == name
+            if self.name_key(member["name"]) == name
             and (not form or not member.get("form") or normalize(member["form"]) == form)
         ]
 
@@ -239,7 +248,7 @@ class MatchContext:
     def update_equipment(self, updates: tuple[dict, ...], *, carry_reported: bool) -> str:
         question = ""
         targets = self._facts.get("targets")
-        carry = canonical_name(targets.value[0]) if targets and len(targets.value) == 1 else ""
+        carry = self.name_key(targets.value[0]) if targets and len(targets.value) == 1 else ""
         for update in updates:
             matches = self._matching_members(update)
             if len(matches) != 1:
@@ -262,7 +271,7 @@ class MatchContext:
                 updated["form"] = update["form"]
             self._replace_member(location, index, updated)
             if location == "board" and not carry_reported and carry in (
-                canonical_name(member["name"]), normalize(updated.get("form", "") + member["name"]),
+                self.name_key(member["name"]), normalize(updated.get("form", "") + member["name"]),
             ):
                 if "equipment" in update:
                     self._facts.pop("carry_items", None)
@@ -292,12 +301,20 @@ class MatchContext:
         if source == "screen" and preserve_board:
             snapshot = {key: value for key, value in snapshot.items() if key not in ("board", "board_complete")}
         current_round = snapshot.get("round")
-        if current_round and self._round and round_key(current_round) < round_key(self._round):
-            if source == "screen":
-                return False
-            self.clear()
-        if current_round and self._round and round_key(current_round) > round_key(self._round):
-            if source == "player" and (damage := snapshot.get("last_loss_damage")):
+        if current_round and self._round and current_round != self._round:
+            rollback = round_key(current_round) < round_key(self._round)
+            if rollback:
+                if source != "player" or snapshot.get("round_corrected") is not True:
+                    return False
+                self._augment_panels = {
+                    round_: panel for round_, panel in self._augment_panels.items()
+                    if round_key(round_) <= round_key(current_round)
+                }
+                discarded_picks = self.review.remove_later_rounds(current_round)
+                if discarded_picks and (picks := self._facts.get("augment_picks")):
+                    remaining = tuple(name for name in picks.value if augment_name_key(name) not in discarded_picks)
+                    self._facts["augment_picks"] = replace(picks, value=remaining)
+            elif source == "player" and (damage := snapshot.get("last_loss_damage")):
                 self.review.following_battle(self._round, current_round, damage)
             for key in ROUND_BOUND_FACTS:
                 self._facts.pop(key, None)
@@ -349,11 +366,11 @@ class MatchContext:
                         } for member in fact.value)
                         self._facts[key] = replace(fact, value=members)
         if source == "player" and snapshot.get("upgraded"):
-            upgraded_names = {canonical_name(name) for name in snapshot["upgraded"]}
+            upgraded_names = {self.name_key(name) for name in snapshot["upgraded"]}
             if (pairs := self._facts.get("pairs")) and "pairs" not in snapshot:
-                remaining = tuple(name for name in pairs.value if canonical_name(name) not in upgraded_names)
+                remaining = tuple(name for name in pairs.value if self.name_key(name) not in upgraded_names)
                 self._facts["pairs"] = Fact(remaining, pairs.observed_at, pairs.source)
-            if (target := self._chase.get("champion")) and canonical_name(target.value) in upgraded_names:
+            if (target := self._chase.get("champion")) and self.name_key(target.value) in upgraded_names:
                 self._chase.pop("own", None)
         previous_board = self._facts.get("board")
         keep_player_board = (
@@ -367,8 +384,10 @@ class MatchContext:
         if "augment_options" in snapshot and not snapshot["augment_options"]:
             self._facts.pop("augment_need", None)
         for key, value in snapshot.items():
-            if key in ("shop_changed", "equipment_changed", "equipment_updates", "star_updates", "review", "augment_picks",
-                       "augment_pick_round", "augment_refreshed"):
+            if key in (
+                "round_corrected", "shop_changed", "equipment_changed", "equipment_updates", "star_updates",
+                "review", "augment_picks", "augment_pick_round", "augment_refreshed",
+            ):
                 continue
             if key == "chase":
                 self._update_chase(value, source, now)
@@ -385,7 +404,7 @@ class MatchContext:
                 continue
             if key == "targets":
                 old_targets = previous.value if previous else ()
-                if tuple(map(canonical_name, value)) != tuple(map(canonical_name, old_targets)):
+                if tuple(map(self.name_key, value)) != tuple(map(self.name_key, old_targets)):
                     self._facts.pop("carry_items", None)
             fact = Fact(value, now, source)
             self._facts[key] = fact

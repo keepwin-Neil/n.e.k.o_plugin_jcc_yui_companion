@@ -10,9 +10,10 @@ from .augment_pool import TIERS as AUGMENT_TIERS
 from .augment_pool import previous_offer_round, reports_from_observations
 from .augment_pool import report as augment_pool_report
 from .augments import clean_options, selection_rules
+from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .equipment import clean_request as clean_equipment_request
-from .knowledge import canonical_name, clean, reference_records
+from .knowledge import clean, reference_records
 from .match_input import FOCUSES, clean_round, clean_snapshot
 from .match_state import MatchContext
 from .personas import PERSONAS
@@ -23,6 +24,7 @@ from .screen_context import (
     is_current_observation,
     screen_facts,
 )
+from .season_rules import rules_for
 from .shop import completing_offers, price_offers
 from .turn_advice import confirm_number, turn_advice
 
@@ -48,6 +50,7 @@ class MatchCoach:
         screen = clean_screen_context(screen_context) if source == "screen" else None
         now = time.monotonic()
         example = source == "example"
+        name_key = name_key_for(self.references.catalogue.cached_season())
         purchase_status = ""
         star_question = ""
         equipment_question = ""
@@ -55,6 +58,7 @@ class MatchCoach:
         equipment_request = clean_equipment_request(equipment) if focus == "equipment" else {}
         with session.lock:
             match = MatchContext() if example else session.match
+            match.name_key = name_key
             remembered, observations = match.view(now)
             observed_at = now
             remember_topic = source == "player"
@@ -79,7 +83,7 @@ class MatchCoach:
                         "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
                         "rules": {"priority": "scouting", "next": "这是对手棋盘。按画面里确认的对手棋子回答。"},
                     }
-                snapshot, preserve_board = screen_facts(screen, snapshot, remembered)
+                snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
                 observed_at = observation.observed_at
                 remember_topic = observation.requested and screen["view"] == "own_board"
             if "purchase" in snapshot.get("chase", {}):
@@ -90,6 +94,14 @@ class MatchCoach:
                 snapshot, source, observed_at,
                 confirm_augment_round=focus == "augment_observation", preserve_board=preserve_board,
             ):
+                if source == "player":
+                    return {
+                        "status": "round_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
+                        "rules": {
+                            "priority": "clarify",
+                            "question": "这是本局回合记错了，还是已经开了新一局？",
+                        },
+                    }
                 return {"status": "expired", "message": "已有更新的对局信息。请按最近一轮继续聊。"}
             elif snapshot and not example:
                 session.match_revision += 1
@@ -163,6 +175,7 @@ class MatchCoach:
                     if revision != session.match_revision:
                         return {"status": "expired", "message": "这轮信息已经更新，请结合最新装备再算。"}
                     if remember_topic and (facts.get("health") != 0 or "health" in conflicts):
+                        match.name_key = name_key_for(self.references.catalogue.cached_season())
                         match.remember_equipment(equipment_request, result["official_equipment"], now)
                     match.review.advice(facts, result["rules"], persona_name=persona.label)
             return result
@@ -190,9 +203,9 @@ class MatchCoach:
         wants_augments = focus == "augment" or (focus == "auto" and bool(snapshot.get("augment_options")))
         chase = facts.get("chase", {})
         wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
-        eligible_offers = completing_offers(facts) if focus in ("auto", "tempo", "chase") else []
+        eligible_offers = completing_offers(facts, name_key=name_key) if focus in ("auto", "tempo", "chase") else []
         missing_prices = {
-            canonical_name(card["name"]) for offer in eligible_offers for card in offer["cards"] if "cost" not in card
+            name_key(card["name"]) for offer in eligible_offers for card in offer["cards"] if "cost" not in card
         }
         has_lineup_evidence = any(
             facts.get(key) for key in ("units", "pairs", "components", "items", "targets", "board", "bench")
@@ -227,7 +240,7 @@ class MatchCoach:
                 ]
             result.update(zip(lookups, references))
 
-        offers = price_offers(eligible_offers, result.pop("shop_prices", {}))
+        offers = price_offers(eligible_offers, result.pop("shop_prices", {}), name_key=name_key)
 
         def recommend(values):
             if wants_augments:
@@ -292,19 +305,21 @@ class MatchCoach:
             round_ = round_ or current_round
             observed = session.match.augment_observations(round_, current_round) if round_ and use_match is not False else []
             remembered_encounter = facts.get("opening_encounter", "")
-            previous_picks = []
+            augment_history = {}
             if (
                 use_match is not False and not previous_augment and (supplied_encounter or remembered_encounter)
-                and round_ and (previous_round := previous_offer_round(round_))
+                and round_
             ):
-                if history := session.match.review.entries(previous_round, "augment"):
-                    previous_picks = history[0].get("selected_augments", [])
+                augment_history = {
+                    entry["round"]: entry["selected_augments"] for entry in session.match.review.entries(topic="augment")
+                    if entry.get("selected_augments")
+                }
         if not round_:
             return {**guide, "status": "round_required", "question": "现在是哪个回合？可以说 4-2。"}
         panel = facts.get("augment_options", []) if round_ == current_round else []
         remembered_tier = facts.get("augment_offer_rarity") if round_ == current_round else None
         uses_match_facts = (
-            round is None or bool(panel or observed or previous_picks or (remembered_tier and not offer_rarity))
+            round is None or bool(panel or observed or augment_history or (remembered_tier and not offer_rarity))
             or bool(remembered_encounter and not supplied_encounter)
         )
         try:
@@ -328,6 +343,8 @@ class MatchCoach:
             }
             evidence = reports_from_observations(queries, observed, round_)
             return {**reference, **guide, **(evidence or unavailable)}
+        previous_round = previous_offer_round(round_, rules_for(season).offer_rounds)
+        previous_picks = augment_history.get(previous_round, [])
         return {
             **reference,
             **guide,
