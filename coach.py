@@ -93,6 +93,12 @@ class MatchCoach:
                 if observation.screen is not None:
                     if observation.match_round != match.current_round:
                         return {"status": "expired", "message": "已经到了新回合，可以再看一眼当前棋盘。"}
+                    if screen["view"] not in ("unknown", observation.screen["view"]):
+                        return {
+                            "status": "view_required", "screen": {"view": "unknown"},
+                            "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
+                            "rules": {"priority": "clarify", "question": "这张图的归属有冲突，可以再看一眼当前棋盘吗？"},
+                        }
                     screen = extend_screen_context(observation.screen, screen, name_key=name_key)
                     observation.screen = screen
                     snapshot = {}

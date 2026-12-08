@@ -61,12 +61,13 @@ def clean_screen_context(value: object) -> dict:
         not isinstance(evidence, str) or not normalize(clean(evidence)[:120])
     ):
         return {"view": "unknown"}
+    own_units = clean_members(value.get("own_units"), MEMBER_LIMITS["board"])
     opponent_units = clean_members(value.get("opponent_units"), MEMBER_LIMITS["board"])
-    if view == "own_board" and opponent_units:
+    if (view == "own_board" and opponent_units) or (view == "opponent_board" and own_units):
         return {"view": "unknown"}
     context = {"view": view}
     if view == "own_combat":
-        context["own_units"] = list(clean_members(value.get("own_units"), MEMBER_LIMITS["board"]))
+        context["own_units"] = list(own_units)
     if view in ("own_combat", "opponent_board"):
         context["opponent_units"] = list(opponent_units)
     return context

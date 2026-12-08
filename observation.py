@@ -7,10 +7,10 @@ import time
 from secrets import token_hex
 from typing import TYPE_CHECKING
 
-from .capture import CaptureUnavailable, MouseBusy, capture_game
+from .capture import CaptureUnavailable, MouseBusy, capture_game, is_current_board_window
 from .companion import ScreenObservation
 from .invitation import check_launch_invitation
-from .look_feedback import LOOK_TEXT, LookStatus
+from .look_feedback import LOOK_FAILED, LOOK_TEXT, LookStatus
 from .prompts import OBSERVATION_GUIDE
 
 if TYPE_CHECKING:
@@ -42,7 +42,7 @@ class BoardObservation:
         )
         return result.get("submitted") is True
 
-    def _send_mouse_notice(self) -> bool:
+    def _send_notice(self, text: str, coalesce_key: str) -> bool:
         session = self.session
         try:
             result = self.host.push_message(
@@ -50,14 +50,14 @@ class BoardObservation:
                 target_lanlan=session.role,
                 visibility=["chat", "hud"],
                 ai_behavior="blind",
-                parts=[{"type": "text", "text": MOUSE_NOTICE}],
-                coalesce_key="jcc-mouse-passthrough",
+                parts=[{"type": "text", "text": text}],
+                coalesce_key=coalesce_key,
             )
             if result.get("submitted") is True:
                 return True
-            self.host.logger.warning("金铲铲鼠标放行提示未提交")
+            self.host.logger.warning("金铲铲状态提示未提交")
         except Exception as error:
-            self.host.logger.warning(f"金铲铲鼠标放行提示未提交（{type(error).__name__}）")
+            self.host.logger.warning(f"金铲铲状态提示未提交（{type(error).__name__}）")
         return False
 
     def _still_wanted(self, revision: int, request: LookRequest | None) -> bool:
@@ -87,7 +87,7 @@ class BoardObservation:
                 and now >= session.input_notice_retry_at
                 and session.input_enabled
             ):
-                if self._send_mouse_notice():
+                if self._send_notice(MOUSE_NOTICE, "jcc-mouse-passthrough"):
                     session.input_notice_pids.add(session.input_game_pid)
                 else:
                     session.input_notice_retry_at = now + AUTOMATIC_RETRY_SECONDS
@@ -97,7 +97,7 @@ class BoardObservation:
                 session.pending_look = None
                 session.look_result = request.status
                 self.host.logger.info("金铲铲看图请求到期")
-                self._send_cue("玩家请你看金铲铲棋盘，这次没有拿到画面。简短说明这个情况。" + LOOK_TEXT[request.status])
+                self._send_notice(LOOK_FAILED + LOOK_TEXT[request.status], "jcc-look-failure")
                 return
             if request is None and (session.mode != "watching" or now < session.next_watch):
                 return
@@ -107,13 +107,12 @@ class BoardObservation:
         try:
             frame = await asyncio.to_thread(capture_game, session.game_executable)
             if frame is None:
-                with session.lock:
-                    if request and self._still_wanted(revision, request):
-                        request.status = LookStatus.WINDOW
                 return
             captured_at = time.monotonic()
             with session.lock:
                 if not self._still_wanted(revision, request):
+                    return
+                if session.match_board_pid not in (None, frame.window.process_id):
                     return
                 if request is None and session.last_frame:
                     change = sum(abs(a - b) for a, b in zip(frame.fingerprint, session.last_frame))
@@ -121,7 +120,11 @@ class BoardObservation:
                         session.next_watch = time.monotonic() + AUTOMATIC_RETRY_SECONDS
                         return
 
+            if not is_current_board_window(frame.window, session.game_executable):
+                return
             image = await self.host.ctx.images.upload(frame.jpeg, mime="image/jpeg", timeout=3.0)
+            if not is_current_board_window(frame.window, session.game_executable):
+                return
             with session.lock:
                 if not self._still_wanted(revision, request):
                     return

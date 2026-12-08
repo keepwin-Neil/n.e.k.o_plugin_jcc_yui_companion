@@ -24,6 +24,8 @@ PC_LAUNCHER_NAME = re.compile(
     r"^(?:金铲铲之战|金鏟鏟之戰)\s*(?:pc\s*版|电脑版|電腦版)(?:$|[\s（(\[【\-—_:：])",
     re.IGNORECASE,
 )
+
+
 class CaptureUnavailable(Exception):
     def __init__(self, status: LookStatus):
         self.status = status
@@ -44,6 +46,7 @@ class Window:
 class Frame:
     jpeg: bytes
     fingerprint: bytes
+    window: Window
 
 
 class Windows:
@@ -188,6 +191,15 @@ def is_board_target(api: Windows, window: Window, configured_path: str) -> bool:
     return bool(executable and not is_pc_launcher(executable))
 
 
+def is_current_board_window(window: Window, configured_path: str) -> bool:
+    api = windows_api()
+    if api.window(window.handle) != window:
+        return False
+    foreground = api.foreground()
+    # Switching back to chat is fine. A different game window supersedes the capture.
+    return foreground in (None, window) or not game_window_executable(api, foreground, configured_path)
+
+
 def capture_game(configured_path: str = "") -> Frame | None:
     if sys.platform != "win32":
         raise CaptureUnavailable(LookStatus.WINDOWS_REQUIRED)
@@ -222,6 +234,6 @@ def capture_game(configured_path: str = "") -> Frame | None:
                         raise CaptureUnavailable(LookStatus.DARK_FRAME)
                     fingerprint = sample.tobytes()
                 image.save(output, "JPEG", quality=84)
-                return Frame(jpeg=output.getvalue(), fingerprint=fingerprint)
+                return Frame(jpeg=output.getvalue(), fingerprint=fingerprint, window=window)
     except (OSError, TypeError, ValueError) as error:
         raise CaptureUnavailable(LookStatus.CAPTURE_ERROR) from error

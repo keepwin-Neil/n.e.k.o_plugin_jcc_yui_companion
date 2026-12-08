@@ -2,9 +2,13 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
+import pytest
 from plugin.plugins.jcc_yui_companion import companion, observation
-from plugin.plugins.jcc_yui_companion.capture import Frame, MouseBusy
+from plugin.plugins.jcc_yui_companion.capture import Frame, MouseBusy, Window
 from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_ACK_SECONDS, VISION_NOTICE, LookStatus
+
+BOARD = Window(1, 11)
+NEXT_BOARD = Window(2, 22)
 
 
 def setup_observation(monkeypatch, captures):
@@ -14,6 +18,7 @@ def setup_observation(monkeypatch, captures):
     monkeypatch.setattr(observation, "time", fake_time)
     monkeypatch.setattr(observation, "check_launch_invitation", AsyncMock())
     monkeypatch.setattr(observation, "capture_game", captures)
+    monkeypatch.setattr(observation, "is_current_board_window", Mock(return_value=True))
     host = Mock()
     host.ctx.images.upload = AsyncMock(return_value={"type": "image", "url": "/temporary-image"})
     host.push_message.return_value = {"submitted": True}
@@ -23,9 +28,9 @@ def setup_observation(monkeypatch, captures):
 
 
 def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monkeypatch):
-    original = Frame(b"first-frame", bytes([50] * 336))
-    similar = Frame(b"slight-change", bytes([52] * 336))
-    changed = Frame(b"different-board", bytes([95] * 336))
+    original = Frame(b"first-frame", bytes([50] * 336), BOARD)
+    similar = Frame(b"slight-change", bytes([52] * 336), BOARD)
+    changed = Frame(b"different-board", bytes([95] * 336), BOARD)
     captures = Mock(side_effect=[original, similar, changed, changed])
     clock, host, session, board = setup_observation(monkeypatch, captures)
 
@@ -59,7 +64,7 @@ def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monk
 
 
 def test_first_chat_look_waits_for_permission_and_reports_if_read_is_unconfirmed(monkeypatch):
-    captures = Mock(return_value=Frame(b"board", bytes([50] * 336)))
+    captures = Mock(return_value=Frame(b"board", bytes([50] * 336), BOARD))
     clock, host, session, board = setup_observation(monkeypatch, captures)
 
     async def check():
@@ -96,8 +101,8 @@ def test_wording_is_shown_again_if_the_first_confirmation_expires(monkeypatch):
     asyncio.run(check())
 
 
-def test_look_feedback_preserves_the_cause_of_a_timeout(monkeypatch):
-    captures = Mock(side_effect=MouseBusy(LookStatus.MOUSE_BUSY))
+def test_look_timeout_preserves_the_cause_without_starting_a_character_turn(monkeypatch):
+    captures = Mock(side_effect=[MouseBusy(LookStatus.MOUSE_BUSY), None])
     clock, host, session, board = setup_observation(monkeypatch, captures)
 
     async def check():
@@ -106,11 +111,36 @@ def test_look_feedback_preserves_the_cause_of_a_timeout(monkeypatch):
         waiting = await session.companion(action="status")
         assert waiting["look_status"] == "mouse_busy"
         assert waiting["look_failed"] is False
+        clock.now += 2
+        await board.observe_board()
         clock.now += companion.LOOK_WINDOW_SECONDS + 1
         await board.observe_board()
         timeout = await session.companion(action="status")
         assert timeout["look_status"] == "mouse_busy"
         assert timeout["look_failed"] is True
         host.ctx.images.upload.assert_not_awaited()
+        notice = host.push_message.call_args.kwargs
+        assert notice["ai_behavior"] == "blind" and "chat" in notice["visibility"]
+        assert "松开鼠标" in notice["parts"][0]["text"]
+
+    asyncio.run(check())
+
+
+@pytest.mark.parametrize("switch_at", ["capture", "upload"])
+def test_board_switch_cannot_deliver_a_frame_to_the_old_match(monkeypatch, switch_at):
+    window = NEXT_BOARD if switch_at == "capture" else BOARD
+    captures = Mock(return_value=Frame(b"board", bytes([50] * 336), window))
+    _, host, session, board = setup_observation(monkeypatch, captures)
+    observation.is_current_board_window.side_effect = [True, False]
+
+    async def check():
+        await session.companion(action="watch")
+        session.match_board_pid = BOARD.process_id
+        await session.companion(action="look", from_panel=True)
+        await board.observe_board()
+        assert host.ctx.images.upload.await_count == (switch_at == "upload")
+        host.push_message.assert_not_called()
+        assert session.screen_observation is None
+        assert session.pending_look is not None
 
     asyncio.run(check())

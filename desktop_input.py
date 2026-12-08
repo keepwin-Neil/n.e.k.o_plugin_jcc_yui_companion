@@ -28,6 +28,7 @@ WS_EX_TRANSPARENT = 0x00000020
 WS_EX_LAYERED = 0x00080000
 MOUSE_PASSTHROUGH = WS_EX_LAYERED | WS_EX_TRANSPARENT
 ERROR_INVALID_WINDOW_HANDLE = 1400
+INPUT_RETRY_SECONDS = 0.5
 
 
 def desktop_executable(worker: str) -> Path | None:
@@ -181,10 +182,11 @@ class GameMousePassthrough:
         if now >= self.rescan_at:
             self.rescan_at = now + 0.25
             # The board can acquire its title after its foreground window is created.
-            if self.game is None and is_board_target(api, foreground, self.game_executable):
-                self.game = foreground
-            if self.game is None:
+            if not is_board_target(api, foreground, self.game_executable):
+                self.restore()
+                self.game = None
                 return False
+            self.game = foreground
             visible = self.desktop.visible_overlays(foreground)
             for disappeared in self.overlays.keys() - visible:
                 self._restore_overlay(disappeared)
@@ -243,12 +245,25 @@ class GameInputMonitor:
                 now = time.monotonic()
                 with session.lock:
                     active = session.input_enabled
-                current = guard.update(active, now)
+                try:
+                    current = guard.update(active, now)
+                except OSError as error:
+                    with session.lock:
+                        first_failure = session.input_issue != "failed"
+                        session.input_issue = "failed"
+                        session.input_game_pid = None
+                    if first_failure:
+                        detail = getattr(error, "winerror", None) or type(error).__name__
+                        self.logger.warning(f"金铲铲桌宠鼠标放行遇到临时错误，正在重试（{detail}）")
+                    protected = False
+                    self._shutdown.wait(INPUT_RETRY_SECONDS)
+                    continue
                 if current != protected:
                     self.logger.info("金铲铲桌宠正在放行鼠标" if current else "金铲铲桌宠已恢复鼠标交互")
                     protected = current
                 with session.lock:
                     session.input_game_pid = guard.game.process_id if current and guard.game else None
+                    session.input_issue = ""
                 self._shutdown.wait(0.05 if active else 0.25)
         except OSError as error:
             with session.lock:

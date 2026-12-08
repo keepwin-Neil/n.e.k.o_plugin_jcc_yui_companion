@@ -83,6 +83,7 @@ EQUIPMENT_GUIDE = (
 SCREEN_ANSWER_GUIDE = (
     "根据 screen.view 说明当前看的棋盘。"
     "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"
+    "一侧名单为空时，说明该侧的棋子还没认出来。归属有冲突时按 rules.question 核对。"
     "后续算阵容或羁绊使用玩家的 facts，按能确认的归属描述站位和棋子。"
     "screen.board_basis 为 last_confirmed 时，说清楚阵容按上一次确认的完整名单计算。"
     "这张图认出的我方备战棋子见 screen.visible_board。玩家补充归属或继续问同一张图时，沿用仍有效的观察编号。"

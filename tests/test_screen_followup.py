@@ -61,11 +61,26 @@ def test_enemy_board_cannot_replace_the_players_lineup_when_asked_again(monkeypa
         args = {"source": "screen", "observation_id": "current", "focus": "position"}
         first = await reviewer.coach(screen_context=OPPONENT_BOARD, **args)
         again = await reviewer.coach(screen_context=OWN_BOARD, snapshot={"board": [{"name": "金克丝"}]}, **args)
-        assert first["screen"] == again["screen"]
-        assert again["rules"]["priority"] == "scouting"
-        assert again["facts"]["board"] == [{"name": "娑娜"}]
+        assert first["rules"]["priority"] == "scouting"
+        assert again["status"] == "view_required"
+        assert again["screen"] == {"view": "unknown"}
+        assert session.match.view(clock.now)[0]["board"] == [{"name": "娑娜"}]
         clock.now += SCREEN_OBSERVATION_SECONDS + 1
         assert (await reviewer.coach(screen_context=OPPONENT_BOARD, **args))["status"] == "expired"
+
+    asyncio.run(check())
+
+
+def test_scouting_view_requires_clarification_if_it_also_reports_own_units(monkeypatch):
+    _, session, reviewer = setup_screen(monkeypatch)
+
+    async def check():
+        result = await reviewer.coach(
+            focus="position", source="screen", observation_id="current",
+            screen_context={**OPPONENT_BOARD, "own_units": [{"name": "娑娜"}]},
+        )
+        assert result["status"] == "view_required" and result["screen"] == {"view": "unknown"}
+        assert session.screen_observation.screen is None
 
     asyncio.run(check())
 

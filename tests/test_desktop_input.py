@@ -97,6 +97,40 @@ def test_unrecognized_host_layout_is_visible_and_chat_still_works(tmp_path, monk
     assert "mouse_passthrough" not in state
 
 
+def test_mouse_monitor_recovers_after_a_temporary_window_failure(monkeypatch):
+    session = CompanionSession(Mock())
+    session.input_enabled = True
+    guard = Mock(game=BOARD)
+    guard.update.side_effect = [OSError("window is being recreated"), True]
+    monkeypatch.setattr(GameMousePassthrough, "for_current_host", lambda _: guard)
+    monitor = GameInputMonitor(session, session.host.logger)
+
+    def advance(_seconds):
+        state = asyncio.run(session.companion(action="status"))
+        if guard.update.call_count == 1:
+            assert state["mouse_passthrough_issue"] == "failed"
+            assert "mouse_passthrough" not in state
+        else:
+            assert "mouse_passthrough_issue" not in state
+            assert state["mouse_passthrough"] is True
+            monitor._shutdown.set()
+
+    monkeypatch.setattr(monitor._shutdown, "wait", advance)
+    monitor._watch_game_input()
+    assert guard.update.call_count == 2
+    guard.restore.assert_called_once()
+
+
+def test_desktop_interaction_returns_when_the_same_window_is_no_longer_a_board():
+    desktop = Desktop()
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1.0)
+
+    desktop.capture.title = lambda _: "A different window title"
+    assert not guard.update(True, 2.0)
+    assert desktop.styles == {PET: WS_EX_TOPMOST, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
+
+
 def test_panel_can_restore_pet_interaction_without_losing_match_or_stopping_watch(monkeypatch):
     session = CompanionSession(Mock())
     monkeypatch.setattr(session, "_capture_problem", lambda: "")
