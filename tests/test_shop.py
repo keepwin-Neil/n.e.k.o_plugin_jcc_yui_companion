@@ -58,3 +58,16 @@ def test_shop_estimate_and_guide_use_the_same_one_star_cost_tier():
     assert asyncio.run(refs.shop_prices({"纳什男爵"})) == {"纳什男爵": 7}
     refs.catalogue.tables.return_value = (season, data, {"stale": True})
     assert asyncio.run(refs.shop_prices({"纳什男爵"})) == {}
+
+
+def test_shop_prefers_current_carry_under_pressure_while_preserving_the_budget():
+    facts = {
+        "round": "4-2", "health": 14, "gold": 12,
+        "targets": ["主C"], "pairs": ["主C", "临时一费"],
+        "board": [{"name": "主C", "equipment": ["一件成装"]}],
+        "shop": [{"name": "临时一费", "cost": 1}, {"name": "主C", "cost": 4}],
+    }
+    offers = price_offers(completing_offers(facts), {})
+    assert compare_turn(facts, {}, offers, SAVE, {"priority": "survive"})["champion"] == "主C"
+    affordable = {**facts, "chase": {"gold_floor": 10}}
+    assert compare_turn(affordable, {}, offers, SAVE, {"priority": "survive"})["champion"] == "临时一费"

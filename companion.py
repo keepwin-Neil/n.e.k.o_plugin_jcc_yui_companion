@@ -14,7 +14,15 @@ from plugin.sdk.plugin import Err, Ok, SdkError
 
 from .capture import normalize_executable
 from .invitation import GameLaunch, LaunchInvitation
-from .look_feedback import LOOK_FAILED, LOOK_TEXT, LOOK_WINDOW_SECONDS, VISION_NOTICE, LookStatus
+from .look_feedback import (
+    LOOK_ACK_SECONDS,
+    LOOK_CONFIRM_SECONDS,
+    LOOK_FAILED,
+    LOOK_TEXT,
+    LOOK_WINDOW_SECONDS,
+    VISION_NOTICE,
+    LookStatus,
+)
 from .match_input import clean_round
 from .match_state import MatchContext
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
@@ -42,11 +50,13 @@ class LookRequest:
     status: LookStatus = LookStatus.WINDOW
 
 
-@dataclass(frozen=True)
+@dataclass
 class ScreenObservation:
     token: str
     observed_at: float
     requested: bool = False
+    screen: dict | None = None
+    match_round: str | None = None
 
 
 class CompanionSession:
@@ -62,7 +72,9 @@ class CompanionSession:
         self.mode = "idle"
         self.pending_look: LookRequest | None = None
         self.look_result: LookStatus | None = None
-        self.watch_started = False
+        self.look_confirmation: tuple[str, float] | None = None
+        self.look_ack_deadline = 0.0
+        self.vision_acknowledged = False
         self.watch_until = 0.0
         self.next_watch = 0.0
         self.last_frame: bytes | None = None
@@ -71,6 +83,9 @@ class CompanionSession:
         self.match = MatchContext()
         self.match_revision = 0
         self.screen_observation: ScreenObservation | None = None
+        self.match_launch = 0
+        self.match_needs_confirmation = False
+        self.input_enabled = False
         self.input_game_pid: int | None = None
         self.input_issue = ""
         self.input_notice_pids: set[int] = set()
@@ -113,20 +128,49 @@ class CompanionSession:
     def set_mode(self, mode: str):
         if mode != "idle":
             self.mark_launch_handled("陪伴已开启。")
+        if self.mode != mode:
+            self.input_enabled = mode == "watching"
         self.mode = mode
-        self.watch_revision += 1
-        self.pending_look = None
-        self.look_result = None
+        self.clear_observation()
         self.last_frame = None
         self.watch_until = 0.0
         self.next_watch = 0.0
+
+    def clear_observation(self):
+        self.watch_revision += 1
+        self.pending_look = None
+        self.look_confirmation = None
+        self.look_result = None
+        self.look_ack_deadline = 0.0
         self.screen_observation = None
 
     def reset_match(self):
         self.match.clear()
         self.match_revision += 1
+        self.confirm_match()
         self.input_notice_pids.clear()
         self.input_notice_retry_at = 0.0
+
+    def confirm_match(self):
+        self.match_launch = self.launch.number if self.launch.is_open else 0
+        self.match_needs_confirmation = False
+
+    def require_match_confirmation(self):
+        if not self.match_needs_confirmation:
+            self.match_needs_confirmation = True
+            self.clear_observation()
+            self.last_frame = None
+            self.match_revision += 1
+
+    def observe_launch(self) -> bool:
+        if self.mode == "idle" or not self.launch.is_open:
+            return False
+        if not self.match_launch:
+            self.match_launch = self.launch.number
+        if self.launch.number == self.match_launch or self.match_needs_confirmation:
+            return False
+        self.require_match_confirmation()
+        return True
 
     def start_quiet(self, *, new_match: bool) -> dict:
         if new_match:
@@ -147,10 +191,39 @@ class CompanionSession:
             self.set_mode("watching")
             self.watch_until = now + WATCH_DURATION_SECONDS
         message = f"边看边聊已开启。切回游戏后我会看一眼，有变化时两次点评至少间隔 {self.watch_interval} 秒。"
-        if not self.watch_started:
-            self.watch_started = True
+        if not self.vision_acknowledged:
+            self.vision_acknowledged = True
             message += VISION_NOTICE
         return {"mode": self.mode, "message": message}
+
+    def request_look(self, details: str, now: float, *, from_panel: bool, confirmed: bool) -> dict:
+        if problem := self._capture_problem():
+            return {"message": problem}
+        if self.match_needs_confirmation:
+            return {"message": "请先确认已经开了新一局，还是继续刚才那局。"}
+        if not self.vision_acknowledged and not from_panel:
+            if not (confirmed and self.look_confirmation and now < self.look_confirmation[1]):
+                self.look_confirmation = (details, now + LOOK_CONFIRM_SECONDS)
+                return {
+                    "status": "vision_confirmation",
+                    "message": VISION_NOTICE + " 确认后我再看这一张。",
+                    "answer_guide": "把截图去向告诉玩家并等明确同意。玩家确认后再次调用 look 并传 confirm_vision=true。",
+                }
+            details = details or self.look_confirmation[0]
+        self.vision_acknowledged = True
+        self.mark_launch_handled("已开始处理看图请求。")
+        self.clear_observation()
+        self.pending_look = LookRequest(details, now + LOOK_WINDOW_SECONDS)
+        self.host.logger.info("金铲铲看图收到主动请求")
+        return {"status": "waiting_for_window", "message": "切回游戏，我抓到画面就回答你。"}
+
+    def mark_look_sent(self, now: float):
+        self.look_result = LookStatus.SENT
+        self.look_ack_deadline = now + LOOK_ACK_SECONDS
+
+    def mark_look_read(self, observation: ScreenObservation):
+        if observation.requested and self.look_result in (LookStatus.SENT, LookStatus.ACK_TIMEOUT):
+            self.look_result = LookStatus.READ
 
     def _capture_problem(self) -> str:
         if sys.platform != "win32":
@@ -162,6 +235,7 @@ class CompanionSession:
     def expire_watch(self, now: float):
         if self.mode == "watching" and now >= self.watch_until:
             self.mode = "quiet"
+            self.input_enabled = False
             self.last_frame = None
             if self.screen_observation and not self.screen_observation.requested:
                 self.screen_observation = None
@@ -206,7 +280,8 @@ class CompanionSession:
             }
 
     async def companion(self, *, action: str, details: str = "", round: str | None = None,
-                        review_topic: str = "", persona: str = "", keep_active: bool = False, **_):
+                        review_topic: str = "", persona: str = "", confirm_vision: bool = False,
+                        from_panel: bool = False, **_):
         if action == "persona":
             return await self._change_persona(persona)
         now = time.monotonic()
@@ -222,20 +297,21 @@ class CompanionSession:
                 if self.mode == "watching":
                     return self.start_watching(now, new_match=True)
                 return self.start_quiet(new_match=True)
+            if action == "resume_match":
+                self.confirm_match()
+                return {"mode": self.mode, "message": "已继续刚才这局，记录还在。"}
+            if action in ("restore_mouse", "pass_mouse"):
+                self.input_enabled = action == "pass_mouse" and self.mode != "idle"
+                if self.input_enabled:
+                    self.input_notice_pids.clear()
+                    self.input_notice_retry_at = 0.0
+                return {"mode": self.mode, "mouse_assist": self.input_enabled}
             if action == "quiet":
                 return self.start_quiet(new_match=False)
             if action == "watch":
-                return self.start_watching(now, new_match=keep_active and self.mode == "idle")
+                return self.start_watching(now, new_match=from_panel and self.mode == "idle")
             if action == "look":
-                if problem := self._capture_problem():
-                    return {"message": problem}
-                self.mark_launch_handled("已开始处理看图请求。")
-                self.watch_revision += 1
-                self.pending_look = LookRequest(details, now + LOOK_WINDOW_SECONDS)
-                self.look_result = None
-                self.screen_observation = None
-                self.host.logger.info("金铲铲看图收到主动请求")
-                return {"status": "waiting_for_window", "message": "切回游戏，我抓到画面就回答你。"}
+                return self.request_look(details, now, from_panel=from_panel, confirmed=confirm_vision is True)
             if action == "review":
                 match_round = clean_round(round)
                 if round is not None and match_round is None:
@@ -267,6 +343,8 @@ class CompanionSession:
                 return {"mode": self.mode, "message": "金铲铲陪伴已结束。"}
             if action == "status":
                 pending = self.pending_look if self.pending_look and now < self.pending_look.expires_at else None
+                if self.look_result == LookStatus.SENT and now >= self.look_ack_deadline:
+                    self.look_result = LookStatus.ACK_TIMEOUT
                 result = {
                     "mode": self.mode,
                     "look_pending": pending is not None,
@@ -279,7 +357,9 @@ class CompanionSession:
                         for key, persona in PERSONAS.items()
                     ],
                     "invite_on_launch": self.invite_on_launch,
-                    "watch_started": self.watch_started,
+                    "vision_acknowledged": self.vision_acknowledged,
+                    "match_needs_confirmation": self.match_needs_confirmation,
+                    "mouse_assist": self.input_enabled,
                 }
                 invitation = self.invitation
                 if (
@@ -287,13 +367,15 @@ class CompanionSession:
                     and invitation and not invitation.resolution and invitation.launch == self.launch.number
                 ):
                     result["launch_invitation"] = invitation.token
-                if self.input_game_pid is not None and (self.mode != "idle" or pending):
+                if self.input_game_pid is not None and self.input_enabled:
                     result["mouse_passthrough"] = True
                 if self.input_issue:
                     result["mouse_passthrough_issue"] = self.input_issue
                 look_status = self.pending_look.status if self.pending_look else self.look_result
                 if look_status is not None:
-                    failed = pending is None and look_status != LookStatus.SENT
+                    failed = pending is None and look_status not in (
+                        LookStatus.SENT, LookStatus.READ, LookStatus.ACK_TIMEOUT,
+                    )
                     result["look_status"] = look_status.value
                     result["look_failed"] = failed
                     result["look_feedback"] = (LOOK_FAILED if failed else "") + LOOK_TEXT[look_status].format(role=self.role)

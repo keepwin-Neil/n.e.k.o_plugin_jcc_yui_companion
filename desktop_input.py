@@ -242,9 +242,7 @@ class GameInputMonitor:
             while not self._shutdown.is_set():
                 now = time.monotonic()
                 with session.lock:
-                    active = session.mode != "idle" or (
-                        session.pending_look is not None and now < session.pending_look.expires_at
-                    )
+                    active = session.input_enabled
                 current = guard.update(active, now)
                 if current != protected:
                     self.logger.info("金铲铲桌宠正在放行鼠标" if current else "金铲铲桌宠已恢复鼠标交互")
@@ -261,9 +259,13 @@ class GameInputMonitor:
             with session.lock:
                 session.input_game_pid = None
             if guard is not None:
-                try:
-                    guard.restore()
-                except OSError:
+                for _ in range(3):
+                    try:
+                        guard.restore()
+                        break
+                    except OSError:
+                        self._shutdown.wait(0.05)
+                else:
                     with session.lock:
                         session.input_issue = "failed"
                     self.logger.warning("金铲铲未能恢复桌宠鼠标设置")

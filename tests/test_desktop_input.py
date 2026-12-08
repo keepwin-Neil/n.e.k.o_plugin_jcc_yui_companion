@@ -1,14 +1,19 @@
 import asyncio
+import ctypes
+import sys
+from ctypes import wintypes
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
-from plugin.plugins.jcc_yui_companion.capture import Window
+from plugin.plugins.jcc_yui_companion.capture import Window, windows_api
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.desktop_input import (
     MOUSE_PASSTHROUGH,
     WS_EX_LAYERED,
     WS_EX_TOPMOST,
+    DesktopWindows,
     GameInputMonitor,
     GameMousePassthrough,
     desktop_executable,
@@ -90,3 +95,64 @@ def test_unrecognized_host_layout_is_visible_and_chat_still_works(tmp_path, monk
     state = asyncio.run(session.companion(action="status"))
     assert state["mouse_passthrough_issue"] == "host_layout"
     assert "mouse_passthrough" not in state
+
+
+def test_panel_can_restore_pet_interaction_without_losing_match_or_stopping_watch(monkeypatch):
+    session = CompanionSession(Mock())
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+    desktop = Desktop()
+    guard = GameMousePassthrough(desktop, "")
+
+    async def check():
+        await session.companion(action="watch")
+        session.match.update({"round": "4-2", "opening_encounter": "黄金终章"}, "player", 0)
+        assert guard.update(session.input_enabled, 1)
+        await session.companion(action="restore_mouse")
+        assert not guard.update(session.input_enabled, 2)
+        assert desktop.styles[PET] == WS_EX_TOPMOST
+        assert session.mode == "watching"
+        assert session.match.current_round == "4-2"
+
+        await session.companion(action="pass_mouse")
+        assert guard.update(session.input_enabled, 3)
+        await session.companion(action="quiet")
+        assert not guard.update(session.input_enabled, 4)
+        assert session.mode == "quiet"
+        assert desktop.styles[TOUCH] == WS_EX_LAYERED
+
+    asyncio.run(check())
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses a local test window and the Windows style API")
+def test_native_style_restore_touches_only_passthrough_bits():
+    api = windows_api()
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    create = user32.CreateWindowExW
+    create.argtypes = [
+        wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+        wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID,
+    ]
+    create.restype = wintypes.HWND
+    destroy = user32.DestroyWindow
+    destroy.argtypes = [wintypes.HWND]
+    destroy.restype = wintypes.BOOL
+    handle = create(WS_EX_TOPMOST, "Static", "Mouse style test", 0x80000000, 0, 0, 100, 100, None, None, None, None)
+    assert handle
+    try:
+        window = api.window(handle)
+        assert window is not None
+        native = DesktopWindows(api, Path(sys.executable))
+        desktop = Desktop()
+        desktop.visible_overlays = lambda _: {window}
+        desktop.style = native.style
+        desktop.set_style = native.set_style
+        guard = GameMousePassthrough(desktop, "")
+        before = native.style(window)
+        assert before is not None
+        assert guard.update(True, 1)
+        assert native.style(window) == before | MOUSE_PASSTHROUGH
+        assert not guard.update(False, 2)
+        assert native.style(window) == before
+    finally:
+        destroy(handle)

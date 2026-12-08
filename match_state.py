@@ -76,6 +76,10 @@ class MatchContext:
         self._equipment_topic: tuple[dict, float] | None = None
         self.review = MatchReview()
 
+    @property
+    def current_round(self) -> str | None:
+        return self._round
+
     def clear(self):
         self._facts.clear()
         self._chase.clear()
@@ -195,6 +199,23 @@ class MatchContext:
             self._facts.pop("augment_options", None)
             self._facts.pop("augment_need", None)
             self._augment_panel_changed_at = now
+
+    def correct_augment(self, round_: str, previous: str, replacement: str, now: float) -> bool:
+        if not self.review.correct_augment(round_, previous, replacement):
+            return False
+        previous_key = augment_name_key(previous)
+        still_selected = any(
+            augment_name_key(pick) == previous_key
+            for entry in self.review.entries(topic="augment") for pick in entry.get("selected_augments", ())
+        )
+        current = self._facts.get("augment_picks")
+        known = {
+            augment_name_key(name): name for name in (current.value if current else ())
+            if still_selected or augment_name_key(name) != previous_key
+        }
+        known[augment_name_key(replacement)] = replacement
+        self._facts["augment_picks"] = Fact(tuple(known.values())[-12:], now, "player")
+        return True
 
     def augment_observations(self, round_: str, active_round: str | None) -> list[dict]:
         panels = self._augment_panels.get(round_)

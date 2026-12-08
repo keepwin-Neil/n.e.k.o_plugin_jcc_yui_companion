@@ -25,6 +25,7 @@ INVITE_DECISIONS = ("watch", "accept", "skip")
 FOREGROUND_SECONDS = 1.5
 HANDOFF_SECONDS = 20.0
 INVITATION_TEXT = "要一起玩金铲铲吗？"
+MATCH_CHANGE_TEXT = "金铲铲游戏窗口重新打开了。可以在陪伴面板选择「新一局」或「继续本局」。"
 INVITATION_HTML = f"""
 <strong>要一起玩金铲铲吗？</strong>
 <p>{VISION_NOTICE}</p>
@@ -148,7 +149,9 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
         return
     finished = None
     with session.lock:
-        ready = session.launch.poll(windows_api(), session.game_executable, now, enabled=session.invite_on_launch)
+        enabled = session.invite_on_launch or session.mode != "idle"
+        ready = session.launch.poll(windows_api(), session.game_executable, now, enabled=enabled)
+        match_changed = session.observe_launch() and session.invite_on_launch
         invitation = session.invitation
         if invitation and (invitation.launch != session.launch.number or not session.launch.tracking):
             invitation.resolution = invitation.resolution or "这次游戏邀请已结束。"
@@ -158,7 +161,7 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
             finished = invitation
             invitation = None
             session.invitation = None
-        if ready and invitation is None and session.handled_launch != session.launch.number:
+        if ready and session.invite_on_launch and invitation is None and session.handled_launch != session.launch.number:
             invitation = LaunchInvitation(token_hex(12), session.launch.number)
             session.invitation = invitation
             session.handled_launch = invitation.launch
@@ -167,6 +170,18 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
             and now >= invitation.card_retry_at else None
         )
 
+    if match_changed:
+        try:
+            host.push_message(
+                source=host.plugin_id,
+                target_lanlan=session.role,
+                visibility=["chat", "hud"],
+                ai_behavior="blind",
+                parts=[{"type": "text", "text": MATCH_CHANGE_TEXT}],
+                coalesce_key="jcc-match-change",
+            )
+        except Exception as error:
+            host.logger.warning(f"金铲铲换局提示未提交（{type(error).__name__}）")
     if finished and finished.card:
         try:
             await finished.card.update(

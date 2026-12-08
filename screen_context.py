@@ -41,6 +41,10 @@ SCREEN_CONTEXT_SCHEMA = {
     "additionalProperties": False,
 }
 SCREEN_FACT_FIELDS = {
+    "own_board": {
+        "round", "health", "gold", "level", "open_slots", "board", "board_complete", "bench", "shop",
+        "units", "pairs", "components", "items", "carry_items", "targets", "chase",
+    },
     "own_combat": {"round", "health", "gold", "level"},
     "own_augment_panel": {"round", "augment_options", "augment_offer_rarity", "opening_encounter"},
 }
@@ -112,11 +116,17 @@ def clarification_rules(screen: dict, focus: str, *, requested: bool) -> dict | 
 def screen_facts(screen: dict, snapshot: dict, remembered: dict, *, name_key: NameKey = canonical_name) -> tuple[dict, bool]:
     """Filter the new facts and annotate the screen when the last full board still applies."""
     view = screen["view"]
-    if allowed := SCREEN_FACT_FIELDS.get(view):
-        return {key: value for key, value in snapshot.items() if key in allowed}, False
-    if view != "own_board" or "board" not in snapshot or snapshot["board_complete"]:
+    allowed = SCREEN_FACT_FIELDS.get(view, ())
+    snapshot = {key: value for key, value in snapshot.items() if key in allowed}
+    if "chase" in snapshot:
+        chase = {key: value for key, value in snapshot.pop("chase").items() if key in ("champion", "own", "opponents")}
+        if "champion" in chase:
+            snapshot["chase"] = chase
+    if view != "own_board" or "board" not in snapshot:
         return snapshot, False
     screen["visible_board"] = list(snapshot["board"])
+    if snapshot["board_complete"]:
+        return snapshot, False
     preserve_board = (
         bool(remembered.get("board_complete"))
         and "board" in remembered

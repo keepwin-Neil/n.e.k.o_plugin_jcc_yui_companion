@@ -39,13 +39,20 @@ TOOL_PARAMETERS = {
     "properties": {
         "action": {
             "type": "string",
-            "enum": ["start", "new_match", "look", "watch", "quiet", "review", "finish", "stop", "status", "persona"],
+            "enum": [
+                "start", "new_match", "resume_match", "look", "watch", "quiet", "review", "finish", "stop", "status",
+                "persona", "restore_mouse", "pass_mouse",
+            ],
             "description": COMPANION_ACTION_DESCRIPTION,
         },
         "details": {
             "type": "string",
             "description": COMPANION_DETAILS_DESCRIPTION,
             "maxLength": 240,
+        },
+        "confirm_vision": {
+            "type": "boolean",
+            "description": "首次单次看图时，已告知截图去向且玩家明确同意后才填 true。使用原来的 look 请求。",
         },
         "round": {
             "type": "string",

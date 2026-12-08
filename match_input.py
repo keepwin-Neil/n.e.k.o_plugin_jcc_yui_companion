@@ -163,6 +163,10 @@ TOOL_PARAMETERS = {
                     "type": "string",
                     "description": "补报以前的强化选择时填选取时的回合，例如 3-2。当前回合新选一项时可省略。",
                 },
+                "augment_pick_replaces": {
+                    "type": "string", "maxLength": 60,
+                    "description": "玩家订正已经记过的强化时填原来的名字，同时填选择回合和唯一的新选择。保留名字后缀。",
+                },
                 "review": REVIEW_SCHEMA,
                 "chase": CHASE_SCHEMA,
             },
@@ -278,6 +282,8 @@ def clean_snapshot(value: object) -> dict:
             cleaned["augment_picks"] = tuple(names)
             if pick_round := clean_round(value.get("augment_pick_round")):
                 cleaned["augment_pick_round"] = pick_round
+    if "augment_pick_replaces" in value:
+        cleaned["augment_pick_replaces"] = clean(value["augment_pick_replaces"])[:60]
     raw_review = value.get("review")
     if review := clean_review(raw_review):
         if review_round := clean_round(raw_review.get("round")):

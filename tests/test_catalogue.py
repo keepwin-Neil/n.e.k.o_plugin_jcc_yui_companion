@@ -60,10 +60,14 @@ def test_catalogue_reuses_a_previous_valid_table_when_refresh_fails(monkeypatch,
 
     async def check():
         client = catalogue.OfficialCatalogue()
+        assert client.season_status() is None
         _, first, report = await client.tables(("herourl",))
         assert report["stale"] is False
         assert first["herourl"] == {"101": {"name": "测试弈子"}}
+        assert client.season_status()["version"] == "19.19.1"
+        assert client.season_status()["checked_at"] == report["version_checked_at"]
         clock.now += catalogue.REFRESH_SECONDS + 1
+        assert client.season_status()["stale"] is True
         _, fallback, report = await client.tables(("herourl",))
         assert fallback == first
         assert report["stale"] is True

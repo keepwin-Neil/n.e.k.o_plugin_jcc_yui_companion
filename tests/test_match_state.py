@@ -102,3 +102,15 @@ def test_correcting_a_round_with_a_purchase_waits_for_a_new_holdings_total():
     facts, _ = match.view(2)
     assert facts["round"] == "4-2" and facts["chase"] == {"champion": "金克丝"}
     assert match.record_chase_purchase(corrected, "player", 3) == "recount"
+
+
+def test_augment_correction_replaces_only_the_named_pick_and_is_idempotent():
+    match = MatchContext()
+    assert match.update({"round": "2-1", "augment_picks": ("珠光莲花 I",), "augment_pick_round": "2-1"}, "player", 1)
+    assert match.update({"round": "3-2", "augment_picks": ("高级贷款",), "augment_pick_round": "3-2"}, "player", 2)
+    assert not match.correct_augment("3-2", "不同选项", "存心失利", 3)
+    assert match.correct_augment("3-2", "高级贷款", "存心失利", 4)
+    assert match.correct_augment("3-2", "高级贷款", "存心失利", 5)
+    assert match.review.entries("3-2")[0]["selected_augments"] == ["存心失利"]
+    assert match.review.entries("2-1")[0]["selected_augments"] == ["珠光莲花 I"]
+    assert match.view(5)[0]["augment_picks"] == ["珠光莲花 I", "存心失利"]

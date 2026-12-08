@@ -163,6 +163,17 @@ class OfficialCatalogue:
         entry = self._cache.get("season")
         return entry.payload if entry and time.monotonic() < entry.expires else None
 
+    def season_status(self) -> dict | None:
+        entry = self._cache.get("season")
+        if not entry:
+            return None
+        return {
+            "season": entry.payload.name,
+            "version": entry.payload.version,
+            "checked_at": entry.checked_at,
+            "stale": time.monotonic() >= entry.expires,
+        }
+
     async def _load_season(self) -> Season:
         config, versions = await asyncio.gather(
             asyncio.to_thread(download, SITE_CONFIG),

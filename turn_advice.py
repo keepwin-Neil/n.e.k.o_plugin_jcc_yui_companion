@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from .catalogue_entries import NameKey, canonical_name
 from .chase import chase_advice, ready_bench_move
 from .match_input import CONFLICT_LABELS, round_key
 from .personas import DEFAULT_PERSONA, PERSONAS, Persona
@@ -96,7 +97,7 @@ def pace_advice(facts: dict, focus: str) -> dict:
 
 def turn_advice(
     facts: dict, focus: str, references: dict, offers: list[dict], wants_chase: bool,
-    *, persona: Persona = PERSONAS[DEFAULT_PERSONA],
+    *, persona: Persona = PERSONAS[DEFAULT_PERSONA], name_key: NameKey = canonical_name,
 ) -> dict:
     pace = pace_advice(facts, focus)
     if pace["priority"] == "ended":
@@ -113,7 +114,7 @@ def turn_advice(
                                  chase.get("target_stars"))
         rules = chase_advice(facts, pool, synergies, pace, persona=persona)
     if focus in ("auto", "tempo", "chase"):
-        return compare_turn(facts, synergies, offers, rules, pace)
+        return compare_turn(facts, synergies, offers, rules, pace, name_key=name_key)
     return rules
 
 

@@ -2,11 +2,13 @@
 
 COMPANION_ACTION_DESCRIPTION = (
     "start=邀请陪玩，已开始时继续本局。new_match=玩家明确说已开新一局或要求清空本局重来。"
+    "resume_match=窗口重开后，玩家明确说继续刚才那局。"
     "look=明确请你看金铲铲棋盘，截取一张。"
     "watch=明确开启边看边聊，允许定时取图。quiet=停止看图，继续陪聊。"
     "review=局内回看刚才的建议或已发生的操作，也可查指定回合。"
     "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
+    "restore_mouse=恢复桌宠的鼠标点按。pass_mouse=让挡住棋盘的桌宠重新放行鼠标。"
 )
 
 COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及玩家明确说的是谁的棋盘。finish 时填写玩家说的名次或关键回合。可留空。"
@@ -24,6 +26,7 @@ COMPANION_TOOL_DESCRIPTION = (
     "只做切换时不执行 start 或其他对局操作。"
     "问「刚才推荐了哪个强化」「我在 4-2 选了什么」「刚才是谁建议搜多少金」时用 review。"
     "需要看画面时按玩家指示选 look 或 watch。观察结果会另行送达，等实际收到画面再评论。"
+    "首次单次看图返回 vision_confirmation 时，告知截图去向并等明确同意，再用 look 传 confirm_vision=true。"
     "玩家问现在该怎么打时用 jcc_coach。查当前版本的具体资料用 jcc_knowledge。"
 )
 
@@ -51,6 +54,7 @@ COACH_TOOL_DESCRIPTION = (
     "刷新填 augment_refreshed=true，有新候选时同时填 augment_options。订正候选时只填修正后的名单。"
     "玩家确认选完时用 augment_picks 记下，并用空的 augment_options 清掉面板。"
     "补报以前回合的选择时填 augment_pick_round，只在玩家明确确认所选强化时记录。"
+    "订正已记过的选择时，用 snapshot.augment_pick_replaces 填原名，带上 augment_pick_round 和唯一的新选项。"
     "玩家报出或画面看清面板档位、开场奇遇时可记下 augment_offer_rarity、opening_encounter。"
     "只问某阶段能不能刷出强化或有哪些不出时，用 jcc_augment_pool 查询。"
     "根据场上与备战席算羁绊用 synergy，分开填 board 和 bench，想追的羁绊填 trait_targets。"

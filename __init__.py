@@ -23,7 +23,7 @@ from .personas import PERSONA_PARAMETER
 from .reference_queries import ReferenceQueries
 from .tool_registration import register_tools
 
-PANEL_ACTIONS = ("start", "look", "watch", "quiet", "stop")
+PANEL_ACTIONS = ("start", "look", "watch", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
 
 
 @neko_plugin
@@ -57,7 +57,9 @@ class YuiJccCompanion(NekoPluginBase):
 
     @ui.context(id="companion_state")
     async def companion_state(self):
-        return await self.session.companion(action="status")
+        status = await self.session.companion(action="status")
+        status["catalogue"] = self.references.catalogue.season_status()
+        return status
 
     @ui.action(label="切换陪伴状态", refresh_context=True)
     @plugin_entry(
@@ -76,7 +78,7 @@ class YuiJccCompanion(NekoPluginBase):
     async def companion_control(self, action: str, **_):
         if action not in PANEL_ACTIONS:
             return Err(SdkError("请在陪伴面板选择一个操作。"))
-        result = await self.session.companion(action=action, keep_active=True)
+        result = await self.session.companion(action=action, from_panel=True)
         if "mode" not in result and result.get("status") != "waiting_for_window":
             return Err(SdkError(result["message"]))
         return Ok(result)

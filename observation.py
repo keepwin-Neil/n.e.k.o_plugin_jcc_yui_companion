@@ -64,7 +64,7 @@ class BoardObservation:
         session = self.session
         now = time.monotonic()
         session.expire_watch(now)
-        if revision != session.watch_revision:
+        if revision != session.watch_revision or session.match_needs_confirmation:
             return False
         if request is not None:
             return now < request.expires_at
@@ -85,13 +85,13 @@ class BoardObservation:
                 session.input_game_pid is not None
                 and session.input_game_pid not in session.input_notice_pids
                 and now >= session.input_notice_retry_at
-                and (session.mode != "idle" or (request and now < request.expires_at))
+                and session.input_enabled
             ):
                 if self._send_mouse_notice():
                     session.input_notice_pids.add(session.input_game_pid)
                 else:
                     session.input_notice_retry_at = now + AUTOMATIC_RETRY_SECONDS
-            if session.capturing or session.path_error:
+            if session.capturing or session.path_error or session.match_needs_confirmation:
                 return
             if request and request.expires_at <= now:
                 session.pending_look = None
@@ -143,7 +143,7 @@ class BoardObservation:
                     session.next_watch = time.monotonic() + session.watch_interval
                     session.screen_observation = observation
                     if request is not None:
-                        session.look_result = LookStatus.SENT
+                        session.mark_look_sent(time.monotonic())
                         self.host.logger.info("金铲铲看图已将画面提交给角色会话")
                 elif request:
                     request.status = LookStatus.DELIVERY_ERROR

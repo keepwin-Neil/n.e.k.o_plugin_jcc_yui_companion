@@ -1,10 +1,11 @@
 import asyncio
+import time
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
-from plugin.plugins.jcc_yui_companion import invitation
+from plugin.plugins.jcc_yui_companion import YuiJccCompanion, invitation
 from plugin.plugins.jcc_yui_companion.capture import Window
-from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE
 
 LOBBY = Window(1, 11)
@@ -88,5 +89,43 @@ def test_invitation_card_retry_reuses_token_then_removes_actions_after_accepting
         assert card.update.await_args.kwargs["actions"] == {}
         assert session.invitation is None
         assert (await invitation.answer_launch_invitation(session, token, "watch")).unwrap()["message"] == "这张邀请已结束。"
+
+    asyncio.run(check())
+
+
+def test_reopened_window_holds_old_facts_until_panel_selects_resume_or_new_match(monkeypatch):
+    windows = GameWindows(BOARD)
+    monkeypatch.setattr(invitation, "windows_api", lambda: windows)
+    monkeypatch.setattr(invitation, "sys", SimpleNamespace(platform="win32"))
+    host = Mock()
+    session = CompanionSession(host)
+    session.invite_on_launch = False
+    panel = SimpleNamespace(session=session)
+
+    async def reopen(missing_at, reopens_at):
+        windows.current = None
+        await invitation.check_launch_invitation(host, session, missing_at)
+        windows.current = LOBBY if reopens_at == 30 else BOARD
+        await invitation.check_launch_invitation(host, session, reopens_at)
+        assert (await session.companion(action="status"))["match_needs_confirmation"] is True
+
+    async def check():
+        await session.companion(action="start")
+        await invitation.check_launch_invitation(host, session, 1)
+        session.match.update({"round": "4-2", "gold": 32}, "player", time.monotonic())
+        session.screen_observation = ScreenObservation("old", time.monotonic(), True)
+        await reopen(3, 30)
+        assert session.screen_observation is None
+        assert session.match.view(time.monotonic())[0]["gold"] == 32
+        await YuiJccCompanion.companion_control(panel, "resume_match")
+        assert session.match_needs_confirmation is False
+        assert session.match.view(time.monotonic())[0]["gold"] == 32
+
+        await reopen(35, 60)
+        await YuiJccCompanion.companion_control(panel, "new_match")
+        assert session.match_needs_confirmation is False
+        assert session.mode == "quiet"
+        assert session.match.view(time.monotonic())[0] == {}
+        host.push_message.assert_not_called()
 
     asyncio.run(check())

@@ -8,7 +8,9 @@ type CompanionState = {
   look_pending?: boolean
   look_status?: string
   look_failed?: boolean
-  watch_started?: boolean
+  vision_acknowledged?: boolean
+  match_needs_confirmation?: boolean
+  mouse_assist?: boolean
   mouse_passthrough?: boolean
   mouse_passthrough_issue?: "host_layout" | "failed"
   invite_on_launch?: boolean
@@ -16,6 +18,7 @@ type CompanionState = {
   persona?: string
   personas?: PersonaOption[]
   role?: string
+  catalogue?: { season: string; version: string; checked_at: string; stale: boolean } | null
 }
 
 export default function Panel(props: PluginSurfaceProps<CompanionState>) {
@@ -29,17 +32,21 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const currentPersona = personas.find((persona) => persona.id === state?.persona)
   const mode = control ? state?.mode : undefined
   const inviteToken = mode === "idle" && answerInvitation ? state?.launch_invitation : undefined
-  const canStartWatching = mode === "idle" || mode === "quiet"
+  const active = mode === "quiet" || mode === "watching"
+  const matchNeedsConfirmation = state?.match_needs_confirmation === true
+  const canStartWatching = !matchNeedsConfirmation && (mode === "idle" || mode === "quiet")
   const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
-  if (inviteToken) {
+  if (matchNeedsConfirmation) {
+    statusMessage = t("panel.confirmMatch")
+  } else if (inviteToken) {
     statusMessage = t("panel.invite")
   } else if (state?.look_status) {
     const message = t(`look.${state.look_status}`, { role: state.role })
     statusMessage = state.look_failed ? t("look.failed", { message }) : message
   }
   const monitorStatus = mode !== undefined && (
-    mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true
+    mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true || Boolean(state?.look_status)
   )
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
@@ -75,7 +82,9 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
           {state?.mouse_passthrough_issue && (
             <Alert tone="warning" message={t(`mouse.${state.mouse_passthrough_issue}`)} />
           )}
-          {watchAction && !state?.watch_started && <Alert tone="info" message={t("panel.visionNotice")} />}
+          {(watchAction || (active && !matchNeedsConfirmation)) && !state?.vision_acknowledged && (
+            <Alert tone="info" message={t("panel.visionNotice")} />
+          )}
           <Inline gap={8} wrap>
             {watchAction && (
               <ActionButton
@@ -113,14 +122,33 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                 {t("mode.quiet.label")}
               </ActionButton>
             )}
-            {control && (mode === "quiet" || mode === "watching") && (
+            {control && active && (
               <>
-                <ActionButton action={control} values={{ action: "look" }} tone="primary" onResult={clearError} onError={showError}>
-                  {t("panel.look")}
+                {matchNeedsConfirmation ? (
+                  <ActionButton action={control} values={{ action: "resume_match" }} tone="primary" onResult={clearError} onError={showError}>
+                    {t("panel.resumeMatch")}
+                  </ActionButton>
+                ) : (
+                  <ActionButton action={control} values={{ action: "look" }} tone="primary" onResult={clearError} onError={showError}>
+                    {t("panel.look")}
+                  </ActionButton>
+                )}
+                <ActionButton action={control} values={{ action: "new_match" }} onResult={clearError} onError={showError}>
+                  {t("panel.newMatch")}
                 </ActionButton>
                 {mode === "watching" && (
                   <ActionButton action={control} values={{ action: "quiet" }} onResult={clearError} onError={showError}>
                     {t("panel.pauseWatching")}
+                  </ActionButton>
+                )}
+                {(!state?.mouse_passthrough_issue || state.mouse_assist) && (
+                  <ActionButton
+                    action={control}
+                    values={{ action: state?.mouse_assist ? "restore_mouse" : "pass_mouse" }}
+                    onResult={clearError}
+                    onError={showError}
+                  >
+                    {t(state?.mouse_assist ? "panel.restoreMouse" : "panel.passMouse")}
                   </ActionButton>
                 )}
                 <ActionButton action={control} values={{ action: "stop" }} onResult={clearError} onError={showError}>
@@ -142,6 +170,16 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                 {state.invite_on_launch ? t("panel.disableInvite") : t("panel.enableInvite")}
               </ActionButton>
             </Inline>
+          )}
+          {control && (
+            <Text>{state?.catalogue
+              ? t(state.catalogue.stale ? "panel.catalogueStale" : "panel.catalogueVersion", {
+                  season: state.catalogue.season,
+                  version: state.catalogue.version,
+                  time: new Date(state.catalogue.checked_at).toLocaleString(),
+                })
+              : t("panel.catalogueUnchecked")}
+            </Text>
           )}
         </Stack>
       </Card>

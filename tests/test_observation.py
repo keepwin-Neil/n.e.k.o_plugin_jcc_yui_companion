@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock, Mock
 
 from plugin.plugins.jcc_yui_companion import companion, observation
 from plugin.plugins.jcc_yui_companion.capture import Frame, MouseBusy
-from plugin.plugins.jcc_yui_companion.look_feedback import VISION_NOTICE, LookStatus
+from plugin.plugins.jcc_yui_companion.look_feedback import LOOK_ACK_SECONDS, VISION_NOTICE, LookStatus
 
 
 def setup_observation(monkeypatch, captures):
@@ -30,7 +30,7 @@ def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monk
     clock, host, session, board = setup_observation(monkeypatch, captures)
 
     async def check():
-        assert (await session.companion(action="status"))["watch_started"] is False
+        assert (await session.companion(action="status"))["vision_acknowledged"] is False
         assert VISION_NOTICE in (await session.companion(action="watch"))["message"]
         assert VISION_NOTICE not in (await session.companion(action="watch"))["message"]
         await board.observe_board()
@@ -50,10 +50,48 @@ def test_automatic_watch_skips_small_changes_and_explicit_look_sends_anyway(monk
         assert host.ctx.images.upload.await_count == 2
         assert host.ctx.images.upload.await_args.args[0] == changed.jpeg
 
-        await session.companion(action="look")
+        await session.companion(action="look", from_panel=True)
         await board.observe_board()
         assert host.ctx.images.upload.await_count == 3
         assert (await session.companion(action="status"))["look_status"] == "sent"
+
+    asyncio.run(check())
+
+
+def test_first_chat_look_waits_for_permission_and_reports_if_read_is_unconfirmed(monkeypatch):
+    captures = Mock(return_value=Frame(b"board", bytes([50] * 336)))
+    clock, host, session, board = setup_observation(monkeypatch, captures)
+
+    async def check():
+        offered = await session.companion(action="look", details="帮我看前排")
+        assert offered["status"] == "vision_confirmation" and VISION_NOTICE in offered["message"]
+        await board.observe_board()
+        captures.assert_not_called()
+        host.ctx.images.upload.assert_not_awaited()
+
+        assert (await session.companion(action="look", confirm_vision=True))["status"] == "waiting_for_window"
+        assert session.pending_look.question == "帮我看前排"
+        await board.observe_board()
+        assert (await session.companion(action="status"))["look_status"] == "sent"
+        clock.now += LOOK_ACK_SECONDS
+        waiting = await session.companion(action="status")
+        assert waiting["look_status"] == "ack_timeout" and not waiting["look_failed"]
+        session.mark_look_read(session.screen_observation)
+        assert (await session.companion(action="status"))["look_status"] == "read"
+
+    asyncio.run(check())
+
+
+def test_wording_is_shown_again_if_the_first_confirmation_expires(monkeypatch):
+    clock, host, session, board = setup_observation(monkeypatch, Mock())
+
+    async def check():
+        await session.companion(action="look", details="看看羁绊")
+        clock.now += companion.LOOK_CONFIRM_SECONDS + 1
+        stale = await session.companion(action="look", confirm_vision=True)
+        assert stale["status"] == "vision_confirmation"
+        await board.observe_board()
+        host.ctx.images.upload.assert_not_awaited()
 
     asyncio.run(check())
 
@@ -63,7 +101,7 @@ def test_look_feedback_preserves_the_cause_of_a_timeout(monkeypatch):
     clock, host, session, board = setup_observation(monkeypatch, captures)
 
     async def check():
-        await session.companion(action="look")
+        await session.companion(action="look", from_panel=True)
         await board.observe_board()
         waiting = await session.companion(action="status")
         assert waiting["look_status"] == "mouse_busy"

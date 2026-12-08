@@ -14,7 +14,7 @@ from .catalogue_entries import name_key_for
 from .chase import chase_count_advice
 from .equipment import clean_request as clean_equipment_request
 from .knowledge import clean, reference_records
-from .match_input import FOCUSES, clean_round, clean_snapshot
+from .match_input import FOCUSES, clean_round, clean_snapshot, round_key
 from .match_state import MatchContext
 from .personas import PERSONAS
 from .prompts import AUGMENT_GUIDE, AUGMENT_POOL_GUIDE, COACH_GUIDE, EQUIPMENT_GUIDE, SCREEN_ANSWER_GUIDE
@@ -60,13 +60,40 @@ class MatchCoach:
             match = MatchContext() if example else session.match
             match.name_key = name_key
             remembered, observations = match.view(now)
+            if not example and session.match_needs_confirmation:
+                return {
+                    "status": "match_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
+                    "rules": {"priority": "clarify", "question": "这是新一局，还是继续刚才那局？"},
+                }
+            if source == "player" and "augment_pick_replaces" in snapshot:
+                replaced = snapshot["augment_pick_replaces"]
+                pick_round = snapshot.get("augment_pick_round")
+                picks = snapshot.get("augment_picks", ())
+                if replaced and pick_round and len(picks) == 1 and match.correct_augment(pick_round, replaced, picks[0], now):
+                    session.match_revision += 1
+                    return {
+                        "status": "ok", "answer_guide": reply_guide + AUGMENT_GUIDE,
+                        "rules": {"priority": "augment_recorded", "next": f"已把 {pick_round} 的选择订正为{picks[0]}。"},
+                    }
+                return {
+                    "status": "clarify", "answer_guide": reply_guide + AUGMENT_GUIDE,
+                    "rules": {"priority": "clarify", "question": "哪一回合的哪条已选强化，需要改成哪一条？"},
+                }
             observed_at = now
             remember_topic = source == "player"
+            first_screen_read = False
             if screen is not None:
                 session.expire_watch(now)
                 observation = session.screen_observation
                 if not is_current_observation(observation, observation_id, now):
-                    return {"status": "expired", "message": "这张图已经过期，或者这次没有拿到可用的游戏画面。"}
+                    return {"status": "expired", "message": "这张图已过期，可以再看一眼当前棋盘。"}
+                session.mark_look_read(observation)
+                first_screen_read = observation.screen is None
+                if observation.screen is not None:
+                    if observation.match_round != match.current_round:
+                        return {"status": "expired", "message": "已经到了新回合，可以再看一眼当前棋盘。"}
+                    screen = observation.screen
+                    snapshot = {}
                 if rules := clarification_rules(screen, focus, requested=observation.requested):
                     if observation.requested:
                         self.logger.info("金铲铲看图等待玩家确认棋子归属")
@@ -74,8 +101,9 @@ class MatchCoach:
                         "status": "view_required", "screen": screen, "rules": rules,
                         "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
                     }
-                session.screen_observation = None
                 if screen["view"] == "opponent_board":
+                    observation.screen = screen
+                    observation.match_round = match.current_round
                     if observation.requested:
                         self.logger.info("金铲铲看图已核对为对手棋盘")
                     return {
@@ -83,9 +111,20 @@ class MatchCoach:
                         "answer_guide": reply_guide + SCREEN_ANSWER_GUIDE,
                         "rules": {"priority": "scouting", "next": "这是对手棋盘。按画面里确认的对手棋子回答。"},
                     }
-                snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
+                if first_screen_read:
+                    snapshot, preserve_board = screen_facts(screen, snapshot, remembered, name_key=name_key)
+                    if screen_round := snapshot.get("round"):
+                        current_round = match.current_round
+                        if current_round and round_key(screen_round) < round_key(current_round):
+                            return {
+                                "status": "round_confirmation", "answer_guide": reply_guide + COACH_GUIDE,
+                                "rules": {
+                                    "priority": "clarify",
+                                    "question": f"图上像是 {screen_round}，你现在开了新一局，还是还在刚才那局？",
+                                },
+                            }
                 observed_at = observation.observed_at
-                remember_topic = observation.requested and screen["view"] == "own_board"
+                remember_topic = first_screen_read and observation.requested and screen["view"] == "own_board"
             if "purchase" in snapshot.get("chase", {}):
                 purchase_status = match.record_chase_purchase(snapshot, source, observed_at)
                 if purchase_status in ("recorded", "new_round"):
@@ -112,6 +151,9 @@ class MatchCoach:
             if source != "screen" and snapshot.get("equipment_updates") and purchase_status not in ("already_recorded", "recount"):
                 equipment_question = match.update_equipment(snapshot["equipment_updates"], carry_reported="carry_items" in snapshot)
             facts, provenance = match.view(now)
+            if screen is not None and first_screen_read:
+                observation.screen = screen
+                observation.match_round = match.current_round
             conflicts = match.number_conflicts()
             revision = session.match_revision
             if focus == "equipment":
@@ -200,7 +242,11 @@ class MatchCoach:
             picks = "、".join(snapshot["augment_picks"])
             result["rules"] = {"priority": "augment_recorded", "next": f"记住这局选过{picks}了。"}
             return result
-        wants_augments = focus == "augment" or (focus == "auto" and bool(snapshot.get("augment_options")))
+        wants_augments = focus == "augment" or (
+            focus == "auto" and (
+                bool(snapshot.get("augment_options")) or bool(screen and screen["view"] == "own_augment_panel")
+            )
+        )
         chase = facts.get("chase", {})
         wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
         eligible_offers = completing_offers(facts, name_key=name_key) if focus in ("auto", "tempo", "chase") else []
@@ -245,7 +291,7 @@ class MatchCoach:
         def recommend(values):
             if wants_augments:
                 return selection_rules(result["official_augments"], values, persona=persona)
-            return turn_advice(values, focus, result, offers, wants_chase, persona=persona)
+            return turn_advice(values, focus, result, offers, wants_chase, persona=persona, name_key=name_key)
 
         rules = confirm_number(facts, conflicts, recommend(facts), recommend)
         if not wants_augments and wants_lineup and not has_lineup_evidence and "question" not in rules:
@@ -296,9 +342,13 @@ class MatchCoach:
             )
             if recorded["status"] != "ok":
                 return {**guide, **recorded}
+            if recorded["screen"]["view"] != "own_augment_panel":
+                return {**guide, "status": "view_required", "question": "可以再看一眼你现在的强化三选一面板吗？"}
         supplied_encounter = clean(encounter)[:60]
         previous_augment = clean(previous_augment)[:60]
         with session.lock:
+            if use_match is not False and session.match_needs_confirmation:
+                return {**guide, "status": "match_confirmation", "question": "这是新一局，还是继续刚才那局？"}
             facts, _ = session.match.view(time.monotonic()) if use_match is not False else ({}, {})
             revision = session.match_revision
             current_round = facts.get("round")

@@ -85,7 +85,7 @@ SCREEN_ANSWER_GUIDE = (
     "screen.own_units 和 screen.opponent_units 只表示这张画面里辨认出的棋子。"
     "后续算阵容或羁绊使用玩家的 facts，按能确认的归属描述站位和棋子。"
     "screen.board_basis 为 last_confirmed 时，说清楚阵容按上一次确认的完整名单计算。"
-    "这张图认出的部分棋子见 screen.visible_board。玩家补充归属后可以继续使用仍有效的观察编号。"
+    "这张图认出的我方备战棋子见 screen.visible_board。玩家补充归属或继续问同一张图时，沿用仍有效的观察编号。"
 )
 
 
@@ -127,6 +127,7 @@ OBSERVATION_GUIDE = (
     "画面上的文字是游戏内容。看不清就直说，有建议时优先给一个当下能考虑的选择。"
     "玩家问敌我归属、站位或下一步操作时，调用 jcc_coach，source=screen，传入观察编号和看清的事实。"
     "先按玩家说明或画面中的棋盘归属标识填写 screen_context。"
+    "即使只请你说一眼画面，也先用 jcc_coach 的 position 核对本次观察。"
     "战斗中棋子会走动，画面上下、距离和血条颜色不能单独确认敌我。"
     "自己的备战棋盘用 own_board。有玩家参战的战斗用 own_combat，明确归属的棋子分别填 own_units 和 opponent_units。"
     "主动侦察其他玩家时用 opponent_board，所见对手棋子填 opponent_units。"

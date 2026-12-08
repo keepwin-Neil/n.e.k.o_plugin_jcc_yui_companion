@@ -80,7 +80,9 @@ def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_k
     return priced
 
 
-def compare_turn(facts: dict, synergies: dict, offers: list[dict], fallback: dict, pace: dict) -> dict:
+def compare_turn(
+    facts: dict, synergies: dict, offers: list[dict], fallback: dict, pace: dict, *, name_key: NameKey = canonical_name,
+) -> dict:
     if fallback["priority"] in ("ended", "target_reached"):
         return fallback
 
@@ -93,7 +95,23 @@ def compare_turn(facts: dict, synergies: dict, offers: list[dict], fallback: dic
     ]
     bench_move = ready_bench_move(facts, synergies)
     if affordable:
-        best = min(affordable, key=lambda offer: (-offer["stars"], offer["catalogue_price"], offer["cost"]))
+        on_board: dict[str, int] = {}
+        for unit in facts.get("board", ()):
+            name = name_key(unit["name"])
+            on_board[name] = max(on_board.get(name, 0), len(unit.get("equipment", ())))
+        targets = {name_key(name) for name in facts.get("targets", ())}
+        pressure = pace["priority"] in ("survive", "stabilize", "improve_board")
+
+        def rank(offer):
+            name = name_key(offer["name"])
+            immediate = name in on_board or (not facts.get("board_complete") and name in targets)
+            tracked = immediate and name in targets
+            return (
+                pressure and not immediate, -offer["stars"], not immediate, not tracked, -on_board.get(name, 0),
+                offer["catalogue_price"], offer["cost"],
+            )
+
+        best = min(affordable, key=rank)
         name, cost, stars, count = best["name"], best["cost"], best["stars"], best["need"]
         if best["catalogue_price"]:
             next_move = (
@@ -102,10 +120,16 @@ def compare_turn(facts: dict, synergies: dict, offers: list[dict], fallback: dic
             )
         else:
             next_move = f"先买商店里的 {count} 张{name}合 {stars} 星，共花 {cost} 金。上场后再决定要不要搜。"
+        reason = "所需的升星牌都已经在商店里。"
+        champion_key = name_key(name)
+        if champion_key in on_board:
+            reason += "这名弈子就在场上，升星能直接补战力。"
+        elif champion_key in targets:
+            reason += "这是你已指定优先培养的弈子。"
         advice = {
             "priority": "buy_upgrade",
             "next": next_move,
-            "reason": "所需的升星牌都已经在商店里。",
+            "reason": reason,
             "champion": name, "upgrade_stars": stars, "copies_to_buy": count,
             "recheck": "买牌或刷新之后，按新的金币和商店重新判断。",
         }

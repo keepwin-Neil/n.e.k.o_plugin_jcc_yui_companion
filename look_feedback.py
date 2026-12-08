@@ -3,6 +3,8 @@
 from enum import StrEnum
 
 LOOK_WINDOW_SECONDS = 25
+LOOK_CONFIRM_SECONDS = 90
+LOOK_ACK_SECONDS = 40
 VISION_NOTICE = "截图会交给你在猫娘计划中配置的视觉模型。若使用第三方云服务，图片会发送到该服务。"
 
 
@@ -17,6 +19,8 @@ class LookStatus(StrEnum):
     DELIVERY_ERROR = "delivery_error"
     PROCESSING_ERROR = "processing_error"
     SENT = "sent"
+    READ = "read"
+    ACK_TIMEOUT = "ack_timeout"
 
 
 LOOK_TEXT = {
@@ -29,6 +33,8 @@ LOOK_TEXT = {
     LookStatus.CAPTURE_ERROR: "当前窗口无法截图，可以切到无边框或窗口模式后再试。",
     LookStatus.DELIVERY_ERROR: "猫娘计划暂时接收不到这张图，可以再喊我试一次。",
     LookStatus.PROCESSING_ERROR: "猫娘计划暂时处理不了游戏截图，可以再喊我试一次。",
-    LookStatus.SENT: "画面已提交，回复见 {role} 的聊天。",
+    LookStatus.SENT: "画面已提交给猫娘计划，正在等 {role} 读取。",
+    LookStatus.READ: "{role} 已读取画面，可以在角色聊天中继续问。",
+    LookStatus.ACK_TIMEOUT: "画面已提交。若 {role} 的聊天里还没有回复，可以重试一次。",
 }
 LOOK_FAILED = "这次没有拿到画面。"

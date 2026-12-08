@@ -83,6 +83,19 @@ class MatchReview:
         selected = {augment_name_key(name): name for name in (*previous, *names)}
         self.update(match_round, {"selected_augments": list(selected.values())[-12:]})
 
+    def correct_augment(self, match_round: str, previous: str, replacement: str) -> bool:
+        record = self._rounds.get(match_round, {})
+        picks = record.get("selected_augments", [])
+        previous_key = augment_name_key(previous)
+        if not any(augment_name_key(name) == previous_key for name in picks):
+            return any(augment_name_key(name) == augment_name_key(replacement) for name in picks)
+        corrected = {
+            augment_name_key(name): name
+            for name in (replacement if augment_name_key(pick) == previous_key else pick for pick in picks)
+        }
+        record["selected_augments"] = list(corrected.values())
+        return True
+
     def advice(self, facts: dict, rules: dict, *, persona_name: str = ""):
         match_round = facts.get("round")
         priority = rules.get("priority")
