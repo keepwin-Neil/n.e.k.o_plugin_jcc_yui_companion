@@ -11,6 +11,7 @@ from .catalogue import WEBSITE, Season, clean
 from .catalogue_entries import (
     NameKey,
     Record,
+    champion_name_and_form,
     champion_traits,
     equipment_recipe,
     matching_forms,
@@ -45,7 +46,7 @@ def lineup_records(
     roster = catalogue_roster(heroes)
     name_key = name_key_for(season)
     traits = champion_traits(roster, affiliations or {})
-    names = [clean(row["name"]) for row in roster.values()]
+    names = [champion_name_and_form(row["name"])[0] for row in roster.values()]
     name_counts = Counter(map(name_key, names))
     forms = {
         hero_id: form
@@ -64,9 +65,10 @@ def lineup_records(
             if not isinstance(unit, dict):
                 continue
             hero_id = clean(unit.get("hero_id"))
-            if not (hero_name := clean(heroes.get(hero_id, {}).get("name"))):
+            hero_name, suffix = champion_name_and_form(heroes.get(hero_id, {}).get("name"))
+            if not hero_name:
                 continue
-            form = forms.get(hero_id, "")
+            form = forms.get(hero_id, suffix)
             label = f"{form} {hero_name}" if form else hero_name
             if len(lineup_units) < 12:
                 lineup_units[hero_id] = label

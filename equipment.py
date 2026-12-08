@@ -134,7 +134,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
     requested = request.get("champion", "")
     if not requested and not request.get("options") and len(facts.get("targets", ())) == 1:
         target = facts["targets"][0]
-        if any(name_key(row["name"]) == name_key(target) for row in roster.values()):
+        if matching_forms(target, "", roster, forms, name_key):
             requested = target
     opts = request.get("options", [])
     requested_items = {item.name: item for name in opts if (item := get_item(name))}
@@ -174,7 +174,7 @@ def analyze(season: Season, data: dict[str, dict], facts: dict, request: dict) -
         hero_id, form = next(iter(matches.items()))
         if requested and len(candidates) == 1 and "equipment" not in member and facts.get("carry_items"):
             target = facts.get("targets", ())
-            if len(target) == 1 and name_key(target[0]) == name_key(roster[hero_id]["name"]):
+            if len(target) == 1 and tuple(matching_forms(target[0], "", roster, forms, name_key)) == (hero_id,):
                 member = {**member, "equipment": facts["carry_items"]}
         profile = champion_profile(
             hero_id, roster[hero_id], form, location, member, guides.get(hero_id, []),

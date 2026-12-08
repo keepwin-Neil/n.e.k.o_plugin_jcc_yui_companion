@@ -7,7 +7,7 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from .catalogue import clean
-from .catalogue_entries import NameKey, canonical_name, equipment_recipe
+from .catalogue_entries import NameKey, canonical_name, champion_name_and_form, equipment_recipe
 from .lineups import lineup_detail
 from .season_rules import GUIDE_ROOT
 
@@ -161,7 +161,7 @@ def champion_profile(hero_id: str, row: dict, form: str, location: str, member: 
         if not any(name_key(name).removesuffix("纹章") == name_key(emblem).removesuffix("纹章") for name in worn):
             worn.append(emblem)
     return Champion(
-        clean(row.get("name")), hero_id, form, clean(row.get("skillName")), damage, scales,
+        champion_name_and_form(row.get("name"))[0], hero_id, form, clean(row.get("skillName")), damage, scales,
         any("【生命上限】" in group for group in DEFENSE_SCALE.findall(desc)),
         "【攻击速度】" in desc or bool(re.search(r"每(?:隔|第)?[1-9一二三四五六次].{0,6}(?:攻击|普攻)", desc)),
         uses_mana, uses_mana and max_mana <= 45, role, location, member.get("stars"), worn,

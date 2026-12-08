@@ -2,6 +2,7 @@ import asyncio
 import json
 from unittest.mock import AsyncMock
 
+import pytest
 from plugin.plugins.jcc_yui_companion.catalogue import Season
 from plugin.plugins.jcc_yui_companion.catalogue_entries import name_key_for
 from plugin.plugins.jcc_yui_companion.knowledge import OfficialKnowledge
@@ -76,10 +77,14 @@ def test_lineup_prefers_the_carry_wearing_the_item_without_merging_duplicate_uni
     asyncio.run(check())
 
 
-def test_lineup_counts_only_a_confirmed_form_and_uses_separately_reported_carry_items():
+@pytest.mark.parametrize("names", [
+    ("阿卡丽", "阿卡丽"),
+    ("阿卡丽(K/DA)", "阿卡丽（真实伤害）"),
+])
+def test_lineup_counts_only_a_confirmed_form_and_uses_separately_reported_carry_items(names):
     season = Season("测试赛季", "19", "S20", "19.19.1", "", {"lineup": "https://example.invalid/lineups"})
     data = {
-        "herourl": {"101": champion("阿卡丽", "1"), "102": champion("阿卡丽", "2|3")},
+        "herourl": {"101": champion(names[0], "1"), "102": champion(names[1], "2|3")},
         "raceurl": {"1": {"name": "K/DA"}, "2": {"name": "真实伤害"}, "3": {"name": "说唱女王"}},
         "equipurl": {"1": {"name": "无尽之刃"}},
         "lineup": {"1": guide("真实伤害攻略", "102", "1"), "2": guide("K/DA 攻略", "101", "1")},
@@ -104,5 +109,8 @@ def test_lineup_counts_only_a_confirmed_form_and_uses_separately_reported_carry_
         assert matched["fit"]["matching_units"] == ["K/DA 阿卡丽"]
         assert matched["fit"]["equipped_items"] == ["无尽之刃"]
         assert "raceurl" in catalogue.tables.await_args.args[0]
+        suffix_call = await catalogue.lookup("lineup", [], board={"units": ["阿卡丽(K/DA)"]})
+        assert len(suffix_call["options"]) == 1
+        assert suffix_call["options"][0]["fit"]["matching_units"] == ["K/DA 阿卡丽"]
 
     asyncio.run(check())

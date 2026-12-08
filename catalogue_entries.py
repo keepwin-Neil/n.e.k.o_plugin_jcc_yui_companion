@@ -20,6 +20,7 @@ CATEGORY_LABELS = {
     "lineup": "阵容攻略",
 }
 NameKey = Callable[[str], str]
+CHAMPION_FORM_SUFFIX = re.compile(r"^(.+?)\s*[（(]([^()（）]+)[)）]$")
 
 
 def normalize(value: str) -> str:
@@ -51,22 +52,38 @@ def champion_traits(roster: dict, affiliations: dict) -> dict[str, list[str]]:
     }
 
 
+def champion_name_and_form(value: object) -> tuple[str, str]:
+    name = clean(value)
+    if match := CHAMPION_FORM_SUFFIX.fullmatch(name):
+        return match[1].strip(), match[2].strip()
+    return name, ""
+
+
 def matching_forms(name: str, form: str, roster: dict, traits: dict, name_key: NameKey) -> dict[str, str]:
     key_name = name_key(name)
-    keys = [key for key, row in roster.items() if name_key(clean(row["name"])) == key_name]
+    requested_form = normalize(form)
+    names = {key: champion_name_and_form(row["name"]) for key, row in roster.items()}
+    keys = [key for key, (base, _) in names.items() if name_key(base) == key_name]
     if len(keys) == 1:
-        return {keys[0]: ""}
+        key = keys[0]
+        suffix = names[key][1]
+        return {key: suffix} if not (suffix and requested_form and normalize(suffix) != requested_form) else {}
     if keys:
         shared = set.intersection(*(set(traits[key]) for key in keys))
         matches = {}
         for key in keys:
             distinguishing_traits = [trait for trait in traits[key] if trait not in shared]
-            if not form or any(normalize(trait) == normalize(form) for trait in distinguishing_traits):
-                matches[key] = distinguishing_traits[0] if distinguishing_traits else ""
+            suffix = names[key][1]
+            labels = ([suffix] if suffix else []) + distinguishing_traits
+            if not requested_form or any(normalize(label) == requested_form for label in labels):
+                matches[key] = labels[0] if labels else ""
         return matches
     return {
-        key: trait for key, row in roster.items() for trait in traits[key]
-        if normalize(trait + clean(row["name"])) == key_name and (not form or normalize(trait) == normalize(form))
+        key: suffix or label
+        for key, (base, suffix) in names.items()
+        for label in ([suffix] if suffix else []) + traits[key]
+        if key_name in (normalize(label + base), normalize(base + label))
+        and (not requested_form or requested_form == normalize(label))
     }
 
 
