@@ -82,6 +82,7 @@ class CompanionSession:
         self.watch_revision = 0
         self.capturing = False
         self.match = MatchContext()
+        self.match_generation = 0
         self.match_revision = 0
         self.screen_observation: ScreenObservation | None = None
         self.match_launch = 0
@@ -149,6 +150,7 @@ class CompanionSession:
 
     def reset_match(self):
         self.match.clear()
+        self.match_generation += 1
         self.match_revision += 1
         self.confirm_match()
         self.reaction = None
@@ -166,6 +168,7 @@ class CompanionSession:
             self.clear_observation()
             self.last_frame = None
             self.next_watch = 0.0
+            self.match_generation += 1
             self.match_revision += 1
 
     def observe_launch(self) -> bool:

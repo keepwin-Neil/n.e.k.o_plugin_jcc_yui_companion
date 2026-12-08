@@ -16,11 +16,16 @@ if TYPE_CHECKING:
 
 LINEUP_MODES = ("fit", "browse")
 LINEUP_FACTS = ("board", "bench", "units", "pairs", "items", "components", "targets")
-EQUIPMENT_INPUTS = ("board", "bench", "units", "items", "components", "targets", "augment_picks")
+EQUIPMENT_INPUTS = ("board", "bench", "units", "items", "components", "targets", "carry_items", "augment_picks")
+EQUIPMENT_RESULT_FIELDS = ("status", "version", "stale", "actions", "comparisons", "builds", "unmatched_items")
 
 
 def lineup_facts(facts: dict) -> dict:
     return {key: facts[key] for key in LINEUP_FACTS if facts.get(key)}
+
+
+def equipment_facts(facts: dict) -> dict:
+    return {key: facts[key] for key in EQUIPMENT_INPUTS if key in facts}
 
 
 class TacticsPanel:
@@ -41,13 +46,13 @@ class TacticsPanel:
             lineup = self.lineups
             checking_match = session.match_needs_confirmation
             board = lineup_facts(facts)
+            generation = session.match_generation
             if lineup and lineup["mode"] == "fit" and (
-                checking_match or (self._fit_basis and self._fit_basis != (session.match_revision, board))
+                checking_match or (self._fit_basis and self._fit_basis != (generation, board))
             ):
                 lineup = None
             equipment = self.equipment
-            equipment_facts = {key: facts[key] for key in EQUIPMENT_INPUTS if key in facts}
-            if checking_match or (self._equipment_basis and self._equipment_basis != (session.match_revision, equipment_facts)):
+            if checking_match or (self._equipment_basis and self._equipment_basis != (generation, equipment_facts(facts))):
                 equipment = None
             recent_rounds = session.match.review.entries()
             latest = recent_rounds[-1] if recent_rounds and not checking_match else {}
@@ -71,7 +76,7 @@ class TacticsPanel:
         with session.lock:
             self._query_number += 1
             query_number = self._query_number
-            revision = session.match_revision
+            generation = session.match_generation
             facts, _ = session.match.view(time.monotonic())
             board = lineup_facts(facts)
             if mode == "fit" and (session.match_needs_confirmation or not board):
@@ -100,11 +105,11 @@ class TacticsPanel:
                 return {"status": "superseded"}
             if mode == "fit":
                 current_facts, _ = session.match.view(time.monotonic())
-                if revision != session.match_revision or board != lineup_facts(current_facts):
+                if generation != session.match_generation or board != lineup_facts(current_facts):
                     self.lineups = {"mode": mode, "status": "updated", "entries": []}
                     self._fit_basis = None
                     return {"status": "updated"}
-            self._fit_basis = (revision, board) if mode == "fit" else None
+            self._fit_basis = (generation, board) if mode == "fit" else None
             self.lineups = lineups
         return {"status": status}
 
@@ -116,12 +121,12 @@ class TacticsPanel:
                 return {"status": "match_confirmation"}
             self._equip_query_number += 1
             query_number = self._equip_query_number
-            revision = session.match_revision
+            generation = session.match_generation
             facts, _ = session.match.view(time.monotonic())
-            inputs = {key: facts[key] for key in EQUIPMENT_INPUTS if key in facts}
+            inputs = equipment_facts(facts)
         result, rules = await self.references.equipment_reference(inputs, request)
         equipment = {
-            **{key: result[key] for key in ("status", "version", "stale", "actions", "comparisons", "builds") if key in result},
+            **{key: result[key] for key in EQUIPMENT_RESULT_FIELDS if key in result},
             "advice": rules.get("next"),
             "reason": rules.get("reason"),
             "question": rules.get("question"),
@@ -130,12 +135,12 @@ class TacticsPanel:
             if self._equip_query_number != query_number:
                 return {"status": "superseded"}
             latest, _ = session.match.view(time.monotonic())
-            if revision != session.match_revision or inputs != {key: latest[key] for key in EQUIPMENT_INPUTS if key in latest}:
+            if generation != session.match_generation or inputs != equipment_facts(latest):
                 self.equipment = {"status": "updated"}
                 self._equipment_basis = None
                 return {"status": "updated"}
             self.equipment = equipment
-            self._equipment_basis = revision, inputs
+            self._equipment_basis = generation, inputs
         return {"status": equipment.get("status", "ok")}
 
     def ask_for_reaction(self) -> bool:

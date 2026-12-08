@@ -2,7 +2,10 @@ import asyncio
 import time
 from unittest.mock import AsyncMock, Mock
 
+from plugin.plugins.jcc_yui_companion.catalogue import Season
+from plugin.plugins.jcc_yui_companion.coach import MatchCoach
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
 from plugin.plugins.jcc_yui_companion.tactics import TacticsPanel
 
 
@@ -14,6 +17,8 @@ def test_tactics_reuses_confirmed_facts_and_clears_outdated_recommendations():
     action = {"item": "羊刀", "champion": "金克丝", "availability": "craft", "components_used": ["弓", "大棒"]}
     references.equipment_reference = AsyncMock(return_value=({"actions": [action]}, {"next": "先给金克丝。"}))
     tactics = TacticsPanel(session, references)
+    references.catalogue.cached_season.return_value = None
+    coach = MatchCoach(session, references, session.host.logger)
 
     async def check():
         await session.companion(action="start")
@@ -34,9 +39,54 @@ def test_tactics_reuses_confirmed_facts_and_clears_outdated_recommendations():
         assert state["equipment"]["actions"] == [action]
         assert state["facts"] == {"round": "4-2", "health": 26}
 
+        await coach.coach(focus="position", snapshot={"health": 21, "gold": 12})
+        state = tactics.state()
+        assert state["facts"] == {"round": "4-2", "health": 21, "gold": 12}
+        assert state["lineups"]["entries"] == [lineup]
+        assert state["equipment"]["actions"] == [action]
+
+        await coach.coach(focus="position", snapshot={"components": ["大棒"]})
+        state = tactics.state()
+        assert state["lineups"] is None and state["equipment"] is None
+
+        round_inputs = {"board": ({"name": "金克丝"},), "components": ("大棒",)}
+        assert (await tactics.load_lineups("fit"))["status"] == "ok"
+        assert (await tactics.load_equipment({}))["status"] == "ok"
         await session.companion(action="new_match")
         new_state = tactics.state()
         assert new_state["lineups"] is None and new_state["equipment"] is None and new_state["facts"] == {}
+        session.match.update(round_inputs, "player", time.monotonic())
+        assert tactics.state()["lineups"] is None and tactics.state()["equipment"] is None
+
+    asyncio.run(check())
+
+
+def test_equipment_panel_checks_the_reported_carry_slots_and_unknown_comparison_items():
+    session = CompanionSession(Mock())
+    references = ReferenceQueries(session)
+    season = Season("测试赛季", "19", "S20", "1.0", "", {
+        "herourl": "https://example.invalid/hero", "equipurl": "https://example.invalid/equip",
+    })
+    data = {
+        "herourl": {"101": {"name": "测试弈子", "heroType": 0, "showHeroTag": 1, "price": 1}},
+        "equipurl": {
+            "1": {"name": "测试成装", "type": "成型装备"},
+        },
+    }
+    references.catalogue.tables = AsyncMock(return_value=(season, data, {"status": "ok"}))
+    tactics = TacticsPanel(session, references)
+
+    async def check():
+        session.match.update({
+            "round": "3-2", "board": ({"name": "测试弈子"},), "targets": ("测试弈子",),
+            "carry_items": ("已装备甲", "已装备乙", "已装备丙"), "items": ("测试成装",),
+        }, "player", time.monotonic())
+        await tactics.load_equipment({"champion": "测试弈子", "options": ["测试成装", "没识别的装备"]})
+        equipment = tactics.state()["equipment"]
+        comparison, = equipment["comparisons"]
+        assert comparison["free_slots"] == 0 and not comparison["wearable"]
+        assert equipment["unmatched_items"] == ["没识别的装备"]
+        assert not equipment.get("actions")
 
     asyncio.run(check())
 

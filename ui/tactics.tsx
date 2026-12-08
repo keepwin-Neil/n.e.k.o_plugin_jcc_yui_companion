@@ -64,8 +64,16 @@ type EquipmentResult = {
   actions?: EquipmentChoice[]
   comparisons?: EquipmentChoice[]
   builds?: { champion: string; form: string; builds: { items: string[] }[] }[]
+  unmatched_items?: string[]
 }
 type EquipmentAction = PluginSurfaceProps<TacticsState>["actions"][number]
+
+function assignmentLabel(choice: EquipmentChoice, t: Translate) {
+  return t("tactics.equipmentAssignment", {
+    item: choice.item,
+    champion: [choice.champion, choice.form].filter(Boolean).join(" · "),
+  })
+}
 
 function EquipmentCard({ action, result, t, onResult, onError }: {
   action: EquipmentAction
@@ -78,7 +86,9 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
   const [form, setForm] = useState("")
   const [items, setItems] = useState("")
   const options = items.split(/[、,，]/).map((name) => name.trim()).filter(Boolean).slice(0, 3)
-  const choices = result?.comparisons?.length ? result.comparisons : result?.actions ?? []
+  const plan = result?.actions ?? []
+  const comparisons = result?.comparisons ?? []
+  const choices = comparisons.length ? comparisons : plan
   const fieldStyle = {
     display: "block", width: "100%", padding: "6px 8px", borderRadius: 6,
     border: "1px solid currentColor", background: "transparent", color: "inherit",
@@ -112,13 +122,28 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
         {result?.advice && <Text>{result.advice}</Text>}
         {result?.reason && !choices.length && <Text>{result.reason}</Text>}
         {result?.question && <Text>{result.question}</Text>}
+        {!!result?.unmatched_items?.length && (
+          <Text>{t("tactics.equipmentUnmatched", { items: result.unmatched_items.join(" · ") })}</Text>
+        )}
+        {comparisons.length > 0 && plan.length > 0 && (
+          <Stack gap={4}>
+            <Text>{t("tactics.equipmentPlan")}</Text>
+            <ol>
+              {plan.map((choice, index) => (
+                <li key={index}>
+                  <Text>{assignmentLabel(choice, t)} · {t(`tactics.equipmentAvailability.${choice.availability}`, {
+                    parts: choice.components_used?.join(" · ") ?? "",
+                  })}</Text>
+                </li>
+              ))}
+            </ol>
+          </Stack>
+        )}
+        {comparisons.length > 0 && <Text>{t("tactics.equipmentIndependent")}</Text>}
         {choices.map((choice, index) => (
           <Card key={`${choice.item}-${choice.champion}-${choice.form}-${index}`}>
             <Stack gap={6}>
-              <Heading>{t("tactics.equipmentAssignment", {
-                item: choice.item,
-                champion: [choice.champion, choice.form].filter(Boolean).join(" · "),
-              })}</Heading>
+              <Heading>{assignmentLabel(choice, t)}</Heading>
               <Text>{t(`tactics.equipmentAvailability.${choice.availability}`, {
                 parts: choice.components_used?.join(" · ") ?? "",
               })}</Text>
