@@ -24,6 +24,20 @@
           "description": "游戏切到前台后，可以在角色聊天或陪伴面板回应邀请。在陪伴面板切换会立即生效，在这里修改后重新启动插件。",
           "default": true
         },
+        "game_chat_mode": {
+          "type": "string",
+          "title": "聊天模式",
+          "description": "auto 跟随游戏进程，game 手动进入游戏聊天，daily 手动进入日常聊天。推荐从陪伴面板切换。",
+          "enum": ["auto", "game", "daily"],
+          "default": "auto"
+        },
+        "game_chat_executables": {
+          "type": "array",
+          "title": "其他游戏程序",
+          "description": "添加游戏实际运行的 .exe 完整路径。用于自动切换聊天模式，保存后重启插件。",
+          "items": {"type": "string"},
+          "default": []
+        },
         "watch_interval_seconds": {
           "type": "integer",
           "title": "主动聊棋间隔（秒）",

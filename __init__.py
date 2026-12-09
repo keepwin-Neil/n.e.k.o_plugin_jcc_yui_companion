@@ -19,6 +19,7 @@ from .coach import MatchCoach
 from .companion import CompanionSession
 from .desktop_input import GameInputMonitor
 from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
+from .game_chat import CHAT_MODE_PARAMETER
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
@@ -50,6 +51,7 @@ class YuiJccCompanion(NekoPluginBase):
 
     @lifecycle(id="shutdown")
     async def shutdown(self, **_):
+        self.session.game_chat.close(self.session.role)
         await self.game_input.stop()
         with self.session.lock:
             self.session.set_mode("idle")
@@ -59,6 +61,10 @@ class YuiJccCompanion(NekoPluginBase):
     @timer_interval(id="observe_board", seconds=2)
     async def observe_board(self, **_):
         await self.observation.observe_board()
+
+    @timer_interval(id="detect_game_chat", seconds=2)
+    async def detect_game_chat(self, **_):
+        await self.session.game_chat.refresh(self.session.role)
 
     @timer_interval(id="refresh_equipment_catalogue", seconds=15)
     async def refresh_equipment_catalogue(self, **_):
@@ -175,6 +181,22 @@ class YuiJccCompanion(NekoPluginBase):
     )
     async def set_launch_invitation(self, enabled: bool, **_):
         return await self.session.set_launch_invitation(enabled)
+
+    @ui.action(label=tr("gameChat.title", default="Chat mode"), refresh_context=True)
+    @plugin_entry(
+        id="set_game_chat_mode",
+        input_schema={
+            "type": "object",
+            "properties": {"game_mode": CHAT_MODE_PARAMETER},
+            "required": ["game_mode"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=6,
+    )
+    async def set_game_chat_mode(self, game_mode: str, **_):
+        result = await self.session.change_game_chat_mode(game_mode)
+        return Ok(result) if result["status"] == "ok" else Err(SdkError(result["message"]))
 
     @ui.action(label="切换陪玩人设", refresh_context=True)
     @plugin_entry(

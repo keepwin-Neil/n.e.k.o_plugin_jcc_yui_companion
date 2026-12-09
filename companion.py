@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from plugin.sdk.plugin import Err, Ok, SdkError
 
 from .capture import normalize_executable
+from .game_chat import CHAT_MODE_SETTING, CHAT_MODES, GameChat
 from .invitation import GameLaunch, LaunchInvitation
 from .look_feedback import (
     LOOK_ACK_SECONDS,
@@ -97,6 +98,7 @@ class CompanionSession:
         self.input_notice_pids: set[int] = set()
         self.input_notice_retry_at = 0.0
         self.invite_on_launch = True
+        self.game_chat = GameChat(host)
         self._settings_lock = asyncio.Lock()
         self.launch = GameLaunch()
         self.handled_launch = 0
@@ -106,6 +108,7 @@ class CompanionSession:
         config = await self.host.config.dump()
         settings = config.get("companion")
         if isinstance(settings, dict):
+            self.game_chat.configure(settings)
             self.invite_on_launch = settings.get("invite_on_launch") is not False
             persona = settings.get("persona")
             if isinstance(persona, str) and persona in PERSONAS:
@@ -125,6 +128,7 @@ class CompanionSession:
 
     def reply_guide(self, *, live: bool = False, persona: Persona | None = None) -> str:
         guide = ROLE_GUIDE + (LIVE_REPLY_GUIDE if live else "")
+        guide += self.game_chat.reply_guidance()
         if persona is None:
             persona = PERSONAS[self.persona_id]
         if persona.guidance:
@@ -316,11 +320,24 @@ class CompanionSession:
                 "answer_guide": self.reply_guide() + PERSONA_CHANGED_GUIDE,
             }
 
+    async def change_game_chat_mode(self, preference: str) -> dict:
+        if preference not in CHAT_MODES:
+            return {"status": "invalid_game_mode", "message": "请选择自动、游戏或日常。"}
+        async with self._settings_lock:
+            if preference != self.game_chat.preference:
+                try:
+                    await self.host.config.set(CHAT_MODE_SETTING, preference, timeout=3.0)
+                except SdkError:
+                    return {"status": "save_failed", "message": "这次没能保存聊天模式，请再试一次。"}
+            return {"status": "ok", **self.game_chat.select(preference, self.role)}
+
     async def companion(self, *, action: str, details: str = "", round: str | None = None, outcome: str | None = None,
                         review_topic: str = "", persona: str = "", confirm_vision: bool = False,
-                        from_panel: bool = False, **_):
+                        from_panel: bool = False, game_mode: str = "", **_):
         if action == "persona":
             return await self._change_persona(persona)
+        if action == "game_mode":
+            return await self.change_game_chat_mode(game_mode)
         now = time.monotonic()
         details = details.strip()[:240] if isinstance(details, str) else ""
 
@@ -421,6 +438,7 @@ class CompanionSession:
                         for key, persona in PERSONAS.items()
                     ],
                     "invite_on_launch": self.invite_on_launch,
+                    "game_chat": self.game_chat.view(),
                     "vision_acknowledged": self.vision_acknowledged,
                     "match_needs_confirmation": self.match_needs_confirmation,
                     "match_confirmation_round": self.match_confirmation_round,

@@ -4,6 +4,8 @@
 
 **English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** shows match facts, matches published guides to your reported champions and items, and submits win or loss response requests to N.E.K.O. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
+In the companion panel, set **Chat mode** to **Auto** to follow the Golden Spatula game process. Switching windows keeps Game chat active. The panel also offers manual Game and Everyday modes, and you can add other games by executable path in plugin settings. Mode changes quietly guide the character's replies. N.E.K.O. manages its own proactive conversations separately.
+
 **采集边界**。插件只截取已识别的前台金铲铲游戏窗口，不读取游戏进程内存，不向游戏进程注入代码，也不模拟键盘输入、鼠标点击或拖拽。使用前请核对游戏规则，反作弊判定及账号处罚风险由使用者自行承担。
 
 审核说明包含所需权限、数据去向和复测步骤。[审核说明](REVIEW.md)
@@ -37,6 +39,10 @@
 ## 角色和说话节奏
 
 插件把建议发给配置里绑定的角色，由这个角色用自己的称呼、语气和音色回复。局内发问先给一句能用的结论，必要时再补理由。开了「边看边聊」时可以简短回应升星、掉血或结算。复盘时先接住你刚说的结果，再回看一两手。自定义角色也按同样的方式陪玩。
+
+在「陪伴面板 → 聊天模式」选择「自动」「游戏」或「日常」。默认的「自动」会在 `jkchess_hd.exe` 启动后切到游戏聊天，切到别的窗口时继续保持，确认游戏进程退出约 6 秒后恢复日常。单独打开金铲铲启动器时，面板仍显示「日常聊天」。文字或实时语音也可以说「切到游戏模式」或「恢复自动切换」。
+
+手动选「游戏」或「日常」会保持到再次切换。其他游戏可以手动切换，也可以在插件「配置 → 其他游戏程序」添加实际运行的 `.exe` 完整路径并重启插件。游戏聊天把模式提示静默交给 Yui，让她优先聊当前游戏。开局邀请、看图、对局记录和胜负回应按各自的设置与操作运行。猫娘计划 0.9.1 的新闻、梗图等主动搭话由宿主自己的设置管理。
 
 在「陪伴面板 → 陪玩人设」选原版语气、冷静军师、吐槽搭子、热血解说或赌狗搭子。面板会显示当前人设的思路和一句示例。也可以跟角色说「这把切赌狗搭子」或问「你们几种人设分别怎么想？」。切换后可以接着聊本局，配装、海克斯、看图和复盘都会用选中的口吻。选择会记到下次，陪玩沿用当前角色的音色。
 
@@ -189,6 +195,7 @@ Game mouse protection starts with the plugin on Windows. While a verified game b
 - 猫娘计划加载 `__init__.py`。陪伴状态在 `companion.py`，五项聊天工具在 `tool_registration.py` 注册。
 - `prompts.py` 保存主要的模型回复指引，`tool_copy.py` 保存五项工具的整体描述。参数说明随各工具的输入定义维护，例如 `match_input.py`、`screen_context.py`、`chase.py` 和 `augment_pool.py`。人设指引在 `personas.py`，实际回复和追问随对应规则维护。
 - 开局邀请在 `invitation.py`。看图时机和消息回传在 `observation.py`，抓取游戏窗口在 `capture.py`，桌宠鼠标放行在 `desktop_input.py`。
+- `game_process.py` 核对 Windows 当前桌面会话的游戏进程，`game_chat.py` 管理模式和静默提示。
 - 对局工具由 `coach.py` 处理。`match_input.py` 校验对局数据，`screen_context.py` 负责截图归属、时效和哪些信息能进入本局记忆，`match_state.py` 保存本局信息，`turn_advice.py` 用已知局势给下一步建议。
 - `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
 - `equipment_rules.py` 核对装备适配和合成条件，`equipment.py` 给手头的装备排分配和合成顺序。

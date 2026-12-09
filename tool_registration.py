@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
+from .game_chat import CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .personas import PERSONA_PARAMETER
@@ -42,7 +43,7 @@ TOOL_PARAMETERS = {
             "type": "string",
             "enum": [
                 "start", "new_match", "resume_match", "look", "watch", "quiet", "review", "finish", "stop", "status",
-                "persona", "restore_mouse", "pass_mouse", "reaction",
+                "persona", "game_mode", "restore_mouse", "pass_mouse", "reaction",
             ],
             "description": COMPANION_ACTION_DESCRIPTION,
         },
@@ -65,6 +66,7 @@ TOOL_PARAMETERS = {
             "description": COMPANION_REVIEW_TOPIC_DESCRIPTION,
         },
         "persona": PERSONA_PARAMETER,
+        "game_mode": CHAT_MODE_PARAMETER,
         "outcome": OUTCOME_PARAMETER,
     },
     "required": ["action"],

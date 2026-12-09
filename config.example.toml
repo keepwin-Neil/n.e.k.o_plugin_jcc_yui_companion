@@ -2,5 +2,7 @@
 role_name = "YUI"
 persona = "original"
 invite_on_launch = true
+game_chat_mode = "auto"
+game_chat_executables = []
 watch_interval_seconds = 90
 game_executable = ""

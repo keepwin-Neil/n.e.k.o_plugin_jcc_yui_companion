@@ -122,7 +122,10 @@ class Windows:
         return title.value
 
     def executable(self, window: Window) -> str:
-        process = self.open_process(0x1000, False, window.process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
+        return self.process_executable(window.process_id)
+
+    def process_executable(self, process_id: int) -> str:
+        process = self.open_process(0x1000, False, process_id)  # PROCESS_QUERY_LIMITED_INFORMATION
         if not process:
             return ""
         try:

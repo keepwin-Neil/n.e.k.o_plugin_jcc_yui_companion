@@ -4,7 +4,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.9.47"
+version = "0.9.48"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"
@@ -44,6 +44,9 @@ id = "companion_control"
 id = "set_launch_invitation"
 
 [[plugin.entries]]
+id = "set_game_chat_mode"
+
+[[plugin.entries]]
 id = "set_companion_persona"
 
 [[plugin.entries]]
@@ -64,8 +67,9 @@ id = "tactics_ask_reaction"
 [plugin_runtime]
 enabled = true
 auto_start = false
+timeout = 30
 startup_failure = "fail"
 
 [permissions.require]
-"plugin_sdk.main_agent.messages:push" = { reason = "在猫娘计划里显示陪玩邀请和看图反馈，并把确认要看的棋盘交给角色会话。" }
+"plugin_sdk.main_agent.messages:push" = { reason = "提交陪玩邀请、看图反馈和聊天模式提示，并把确认要看的棋盘交给角色会话。" }
 "system.network:connect" = { reason = "查询金铲铲之战官网的公开赛季和图鉴资料。", hosts = ["jcc.qq.com", "game.gtimg.cn"] }

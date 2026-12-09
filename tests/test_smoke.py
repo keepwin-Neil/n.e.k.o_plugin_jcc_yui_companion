@@ -28,6 +28,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
     entries = {entry["id"] for entry in plugin["entries"]}
     assert entries == {
         "companion_control", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
+        "set_game_chat_mode",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
     }
     assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
@@ -38,7 +39,10 @@ def test_review_permissions_and_defaults() -> None:
     defaults = tomllib.loads((ROOT / "config.example.toml").read_text(encoding="utf-8"))
 
     assert manifest["plugin_runtime"]["auto_start"] is False
+    assert manifest["plugin_runtime"]["timeout"] == 30
     assert defaults["companion"]["game_executable"] == ""
+    assert defaults["companion"]["game_chat_mode"] == "auto"
+    assert defaults["companion"]["game_chat_executables"] == []
     assert manifest["permissions"]["require"]["system.network:connect"]["hosts"] == [
         "jcc.qq.com",
         "game.gtimg.cn",

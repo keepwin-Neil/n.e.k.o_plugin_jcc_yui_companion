@@ -19,8 +19,10 @@ import {
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
 const tacticsPath = "/ui/plugins/jcc_yui_companion?tab=panel&surface=tactics"
+const chatModes = ["auto", "game", "daily"] as const
 
 type PersonaOption = { id: string; label: string; approach?: string; preview: string }
+type ChatMode = typeof chatModes[number]
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
 type DisplayMode = "normal" | "focus" | "fullscreen"
 type CompanionState = {
@@ -39,6 +41,7 @@ type CompanionState = {
   invite_on_launch?: boolean
   launch_invitation?: string
   game_detected?: boolean
+  game_chat?: { preference: ChatMode; active: boolean; detection_available: boolean }
   board_window_available?: boolean
   match_facts?: { round?: string; health?: number; gold?: number; level?: number }
   persona?: string
@@ -56,10 +59,12 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const invitation = actions.find((action) => action.id === "set_launch_invitation")
   const answerInvitation = actions.find((action) => action.id === "answer_launch_invitation")
   const changePersona = actions.find((action) => action.id === "set_companion_persona")
+  const changeChatMode = actions.find((action) => action.id === "set_game_chat_mode")
   const personas = state?.personas ?? []
   const currentPersona = personas.find((persona) => persona.id === state?.persona)
   const equipment = state?.equipment_catalogue
   const mode = control ? state?.mode : undefined
+  const gameChat = changeChatMode ? state?.game_chat : undefined
   const active = mode === "quiet" || mode === "watching"
   const matchNeedsConfirmation = state?.match_needs_confirmation === true
   const inviteToken = mode === "idle" && !matchNeedsConfirmation && answerInvitation ? state?.launch_invitation : undefined
@@ -85,6 +90,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const monitorStatus = mode !== undefined && (
     mode !== "idle" || state?.invite_on_launch === true || state?.look_pending === true
     || Boolean(state?.look_status) || equipment?.status === "checking" || matchNeedsConfirmation
+    || gameChat?.preference === "auto"
   )
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
@@ -147,6 +153,11 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
             <Inline gap={10} wrap align="center" justify="space-between">
               <Inline gap={10} wrap align="center">
                 <StatusBadge tone={statusTone}>{mode ? t(`mode.${mode}.label`) : t("panel.waiting")}</StatusBadge>
+                {gameChat && (
+                  <StatusBadge tone={gameChat.active ? "info" : "default"}>
+                    {t(gameChat.active ? "gameChat.activeGame" : "gameChat.activeDaily")}
+                  </StatusBadge>
+                )}
                 <StatusBadge tone={state?.game_detected ? "success" : "default"}>
                   {t(state?.game_detected ? "panel.gameDetected" : "panel.gameNotDetected")}
                 </StatusBadge>
@@ -253,6 +264,35 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
             </Inline>
           </Stack>
         </Card>
+
+        {changeChatMode && gameChat && (
+          <Card>
+            <Inline gap={12} wrap align="center" justify="space-between">
+              <Stack gap={4}>
+                <Heading>{t("gameChat.title")}</Heading>
+                <Text>{t(
+                  gameChat.preference === "auto" && !gameChat.detection_available
+                    ? "gameChat.detectionUnavailable"
+                    : "gameChat.hint",
+                )}</Text>
+              </Stack>
+              <Inline gap={8} wrap>
+                {chatModes.map((option) => (
+                  <ActionButton
+                    key={option}
+                    action={changeChatMode}
+                    values={{ game_mode: option }}
+                    tone={gameChat.preference === option ? "success" : "default"}
+                    onResult={clearError}
+                    onError={showError}
+                  >
+                    {t(`gameChat.${option}`)}
+                  </ActionButton>
+                ))}
+              </Inline>
+            </Inline>
+          </Card>
+        )}
 
         <Grid cols={4}>
           {(["round", "health", "gold", "level"] as const).map((key) => (
