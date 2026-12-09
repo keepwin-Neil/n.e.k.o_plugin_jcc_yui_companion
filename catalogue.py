@@ -10,7 +10,7 @@ import urllib.error
 import urllib.request
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from html import unescape
 from itertools import count
@@ -25,6 +25,7 @@ VERSIONS = DATA_ROOT + "/config/versiondataconfig.js"
 LINEUP_ROOT = "https://game.gtimg.cn/images/lol/act/jkzlkauto/json/lineupJson/"
 REFRESH_SECONDS = 30 * 60
 RETRY_SECONDS = 60
+MANUAL_REFRESH_SECONDS = 30
 MAX_DOWNLOAD = 4 * 1024 * 1024
 CHINA_TIME = timezone(timedelta(hours=8))
 
@@ -159,6 +160,7 @@ class OfficialCatalogue:
     def __init__(self):
         self._locks: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._cache: dict[str, CacheEntry] = {}
+        self._manual_refresh_after = 0.0
         self._retry_after: dict[str, float] = {}
         self._revisions = count(1)
 
@@ -206,6 +208,19 @@ class OfficialCatalogue:
             "stale": now >= entry.expires,
             "issues": issues,
         }
+
+    def expire_all(self) -> bool:
+        """Make the next lookup download fresh data, keeping the old entries as a fallback.
+
+        Returns False while a manual refresh would come too soon after the last one.
+        """
+        now = time.monotonic()
+        if now < self._manual_refresh_after:
+            return False
+        self._manual_refresh_after = now + MANUAL_REFRESH_SECONDS
+        self._cache = {key: replace(entry, expires=now) for key, entry in self._cache.items()}
+        self._retry_after.clear()
+        return True
 
     @staticmethod
     def _table_key(season: Season, resource: str) -> str:
