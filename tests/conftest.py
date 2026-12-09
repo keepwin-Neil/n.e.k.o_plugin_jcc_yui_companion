@@ -159,6 +159,10 @@ def _install_package() -> None:
     except BaseException:
         del sys.modules[PACKAGE]
         raise
+    # The checkout's folder name is not a valid module name, so pytest imports the root
+    # __init__.py as a top-level module called "__init__" when it sets up the directory.
+    # Hand it the package that is already loaded instead of a second, broken copy.
+    sys.modules.setdefault("__init__", package)
 
 
 if not _importable(PACKAGE):
