@@ -4,7 +4,7 @@
 id = "jcc_yui_companion"
 name = "Yui 金铲铲陪伴"
 type = "plugin"
-version = "0.9.43"
+version = "0.9.44"
 entry = "plugin.plugins.jcc_yui_companion:YuiJccCompanion"
 description = "让 Yui 在 Windows 上陪你打金铲铲之战，结合实战给出弈子配装、选强化、补羁绊和追牌建议。"
 short_description = "Yui 的金铲铲之战端游陪伴插件"

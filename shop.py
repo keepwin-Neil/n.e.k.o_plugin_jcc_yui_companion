@@ -67,22 +67,25 @@ def completing_offers(facts: dict, *, name_key: NameKey = canonical_name) -> lis
     offers = []
     for (name, form), cards in groups.items():
         owned = members.get(name, ())
+        confirmed_pair = sum(member_form == form and stars == 1 for member_form, stars in owned) == 2
         if form:
-            confirmed = sum(member_form == form and stars == 1 for member_form, stars in owned)
             reported_pair = name in pairs and len(owned) == 2 and all(
                 member_form == form and stars in (None, 1) for member_form, stars in owned
             )
-            if confirmed == 2 or reported_pair:
+            if confirmed_pair or reported_pair:
                 offers.append({"cards": cards, "need": 1, "stars": 2})
             continue
         if any(member_form for member_form, _ in owned):
             continue
+        own = plan.get("own") if name == target_name else None
+        needed = 3 ** (target - 1) - own if target and own is not None else 0
         if name in pairs:
             offers.append({"cards": cards, "need": 1, "stars": 2})
-        if target and name == target_name and plan.get("own") is not None:
-            needed = 3 ** (target - 1) - plan["own"]
-            if 0 < needed <= len(cards) and (needed != 1 or target != 2 or name not in pairs):
-                offers.append({"cards": cards, "need": needed, "stars": target})
+        elif confirmed_pair and (target, needed) != (2, 1):
+            # A missing form must be unambiguous in the current catalogue.
+            offers.append({"cards": cards, "need": 1, "stars": 2, "verify_champion": True})
+        if 0 < needed <= len(cards) and ((target, needed) != (2, 1) or name not in pairs):
+            offers.append({"cards": cards, "need": needed, "stars": target})
     return offers
 
 
@@ -92,13 +95,19 @@ def price_offers(offers: list[dict], catalogue_prices: dict[str, int], *, name_k
         name = offer["cards"][0]["name"]
         form = offer["cards"][0].get("form", "")
         reference = None if form else catalogue_prices.get(name_key(name))
+        if offer.get("verify_champion") and reference is None:
+            continue
         prices = [(card.get("cost", reference), "cost" not in card) for card in offer["cards"]]
         known = sorted((price, estimated) for price, estimated in prices if price is not None)
-        selected = known[:offer["need"]]
-        cost = sum(price for price, _ in selected) if len(selected) == offer["need"] else None
+        needed = offer["need"]
+        selected = known[:needed]
+        confirmed = [price for price, estimated in known if not estimated][:needed]
+        cost = sum(price for price, _ in selected) if len(selected) == needed else None
         priced.append({
-            "name": name, "need": offer["need"], "stars": offer["stars"], "cost": cost,
+            "name": name, "need": needed, "stars": offer["stars"], "cost": cost,
+            "confirmed_prices": confirmed if len(confirmed) == needed else [],
             "catalogue_price": any(estimated for _, estimated in selected),
+            "has_unknown_price": any(estimated for _, estimated in prices),
             **({"form": form} if form else {}),
         })
     return priced
@@ -113,10 +122,15 @@ def compare_turn(
     gold = facts.get("gold")
     plan = facts.get("chase", {})
     floor = plan.get("gold_floor", plan.get("match_gold_floor", 0))
-    affordable = [
-        offer for offer in offers
-        if offer["cost"] == 0 or (offer["cost"] is not None and gold is not None and gold - offer["cost"] >= floor)
-    ]
+    budget = max(0, (gold or 0) - floor)
+    affordable = []
+    for offer in offers:
+        confirmed = offer.get("confirmed_prices", ())
+        confirmed_total = sum(confirmed) if confirmed else None
+        if confirmed_total is not None and confirmed_total <= budget:
+            affordable.append({**offer, "cost": confirmed_total, "catalogue_price": False})
+        elif offer["cost"] is not None and offer["cost"] <= budget:
+            affordable.append(offer)
     bench_move = ready_bench_move(facts, synergies)
     if affordable:
         on_board: dict[tuple[str, str], int] = {}
@@ -145,11 +159,16 @@ def compare_turn(
         label = f"{form} {name}" if form else name
         if best["catalogue_price"]:
             next_move = (
-                f"商店这 {count} 张{label}能合 {stars} 星。图鉴估价共 {cost} 金，"
-                "确认实际买价和剩余金币合适就先买。"
+                f"先核对实际买价。商店凑齐这 {count} 张{label}估计共 {cost} 金，"
+                f"买完能留至少 {floor} 金就可以拿来合 {stars} 星。"
             )
         else:
-            next_move = f"先买商店里的 {count} 张{label}合 {stars} 星，共花 {cost} 金。上场后再决定要不要搜。"
+            prices = best.get("confirmed_prices", ())
+            individual = f"（{'、'.join(f'{price} 金' for price in prices)}）" if len(set(prices)) > 1 else ""
+            next_move = (
+                f"先买商店里的 {count} 张{label}{individual}合 {stars} 星，共花 {cost} 金。"
+                "上场后再决定要不要搜。"
+            )
         reason = "所需的升星牌都已经在商店里。"
         champion_key = name_key(name)
         if (champion_key, normalize(form)) in on_board:
@@ -180,7 +199,10 @@ def compare_turn(
     if offers:
         if gold is None:
             return {"priority": "clarify", "question": "你现在有多少金币？"}
-        if missing_cost := next((card for card in offers if card["cost"] is None or card["catalogue_price"]), None):
+        if missing_cost := next(
+            (card for card in offers if card["cost"] is None or card["catalogue_price"] or card.get("has_unknown_price")),
+            None,
+        ):
             name = missing_cost["name"]
             label = f"{missing_cost['form']} {name}" if "form" in missing_cost else name
             return {"priority": "clarify", "question": f"商店这张{label}现在卖多少金币？"}

@@ -2,6 +2,8 @@ import asyncio
 from unittest.mock import AsyncMock, Mock
 
 from plugin.plugins.jcc_yui_companion.catalogue import Season
+from plugin.plugins.jcc_yui_companion.coach import MatchCoach
+from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.knowledge import hero_records
 from plugin.plugins.jcc_yui_companion.pool import report
 from plugin.plugins.jcc_yui_companion.reference_queries import ReferenceQueries
@@ -27,7 +29,7 @@ def test_shop_estimates_the_cheapest_confirmed_pair_and_respects_the_gold_floor(
     facts = {
         "gold": 30,
         "chase": {"champion": "金克丝", "target_stars": 3, "own": 7, "gold_floor": 20},
-        "shop": [{"name": "金克丝"}, {"name": "金克丝", "cost": 5}, {"name": "金克丝", "cost": 3}],
+        "shop": [{"name": "金克丝"}, {"name": "金克丝", "cost": 3}],
     }
     priced = price_offers(completing_offers(facts), {"金克丝": 4})
     result = compare_turn(facts, {}, priced, SAVE, SAVE)
@@ -39,6 +41,70 @@ def test_shop_estimates_the_cheapest_confirmed_pair_and_respects_the_gold_floor(
     priced = price_offers(completing_offers(facts), {"金克丝": 1})
     assert compare_turn(facts, {}, priced, SAVE, SAVE)["spend_gold"] == 8
     assert compare_turn({**facts, "gold": 27}, {}, priced, SAVE, SAVE)["priority"] == "hold_shop_offer"
+
+
+def test_shop_uses_reported_prices_when_they_can_complete_the_upgrade_within_budget():
+    facts = {
+        "gold": 28,
+        "chase": {"champion": "金克丝", "target_stars": 3, "own": 7, "gold_floor": 20},
+        "shop": [{"name": "金克丝"}, {"name": "金克丝", "cost": 5}, {"name": "金克丝", "cost": 3}],
+    }
+    priced = price_offers(completing_offers(facts), {"金克丝": 4})
+    verified = compare_turn(facts, {}, priced, SAVE, SAVE)
+    assert verified["spend_gold"] == 8 and "3 金" in verified["next"] and "5 金" in verified["next"]
+    assert "estimated_spend_gold" not in verified
+
+    conditional = compare_turn({**facts, "gold": 27}, {}, priced, SAVE, SAVE)
+    assert conditional["estimated_spend_gold"] == 7
+    assert "先核对实际买价" in conditional["next"] and "20 金" in conditional["next"]
+    assert compare_turn({**facts, "gold": 26}, {}, priced, SAVE, SAVE)["priority"] == "clarify"
+    no_catalogue = price_offers(completing_offers(facts), {})
+    assert compare_turn({**facts, "gold": 27}, {}, no_catalogue, SAVE, SAVE)["priority"] == "clarify"
+
+
+def test_coach_finds_a_shop_upgrade_from_two_reported_one_star_units():
+    session = CompanionSession(Mock())
+    references = ReferenceQueries(session)
+    season = Season("测试赛季", "19", "S20", "19.19.1", "", {})
+    data = {"herourl": {
+        str(index): {"name": name, "price": 4, "heroType": 0, "showHeroTag": 1}
+        for index, name in enumerate(("金克丝", "阿卡丽(K/DA)", "阿卡丽(真实伤害)"), start=101)
+    }}
+    references.catalogue.tables = AsyncMock(return_value=(season, data, {"stale": False}))
+    references.synergy_reference = AsyncMock(return_value={})
+    coach = MatchCoach(session, references, session.host.logger)
+
+    async def check():
+        snapshot = {
+            "round": "4-2", "health": 14, "gold": 24, "chase": {"champion": "金克丝", "gold_floor": 20},
+            "board": [{"name": "金克丝", "stars": 1}], "bench": [{"name": "金克丝", "stars": 1}],
+            "shop": [{"name": "金克丝", "cost": 4}],
+        }
+        result = await coach.coach(source="example", focus="tempo", snapshot=snapshot)
+        assert result["rules"]["priority"] == "buy_upgrade"
+        assert result["rules"]["upgrade_stars"] == 2 and result["rules"]["spend_gold"] == 4
+
+        result = await coach.coach(source="example", focus="tempo", snapshot={**snapshot, "gold": 23})
+        assert result["rules"]["priority"] == "hold_shop_offer"
+
+        for stars in (None, 2):
+            result = await coach.coach(source="example", focus="tempo", snapshot={
+                **snapshot, "bench": [{"name": "金克丝", "stars": stars}],
+            })
+            assert result["rules"]["priority"] == "survive"
+
+        result = await coach.coach(source="example", focus="tempo", snapshot={
+            **snapshot,
+            "board": [{"name": "阿卡丽", "stars": 1}], "bench": [{"name": "阿卡丽", "stars": 1}],
+            "shop": [{"name": "阿卡丽", "cost": 4}],
+        })
+        assert result["rules"]["priority"] == "survive"
+
+        references.catalogue.tables.return_value = (season, data, {"stale": True})
+        result = await coach.coach(source="example", focus="tempo", snapshot=snapshot)
+        assert result["rules"]["priority"] == "survive"
+
+    asyncio.run(check())
 
 
 def test_shop_estimate_and_guide_use_the_same_one_star_cost_tier():

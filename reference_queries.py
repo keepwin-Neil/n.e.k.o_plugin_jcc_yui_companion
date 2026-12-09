@@ -6,7 +6,7 @@ import asyncio
 from typing import TYPE_CHECKING
 
 from .augments import existing_skill_crit, resolve_option
-from .catalogue_entries import catalogue_cost, name_key_for
+from .catalogue_entries import catalogue_cost, champion_name_and_form, name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
 from .equipment import analyze as analyze_equipment
 from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize, reference_records
@@ -138,7 +138,8 @@ class ReferenceQueries:
         name_key = name_key_for(season)
         matches: dict[str, list[int]] = {}
         for row in catalogue_roster(data.get("herourl", {})).values():
-            matches.setdefault(name_key(clean(row["name"])), []).append(catalogue_cost(row))
+            name, _ = champion_name_and_form(row["name"])
+            matches.setdefault(name_key(name), []).append(catalogue_cost(row))
         return {name: prices[0] for name in names if len(prices := matches.get(name_key(name), [])) == 1}
 
     async def augment_reference(self, facts: dict) -> dict:

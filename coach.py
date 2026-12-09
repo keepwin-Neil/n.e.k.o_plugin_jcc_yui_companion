@@ -261,9 +261,9 @@ class MatchCoach:
         chase = facts.get("chase", {})
         wants_chase = focus == "chase" or (focus == "auto" and "chase" in snapshot)
         eligible_offers = completing_offers(facts, name_key=name_key) if focus in ("auto", "tempo", "chase") else []
-        missing_prices = {
+        shop_price_names = {
             name_key(card["name"]) for offer in eligible_offers for card in offer["cards"]
-            if "cost" not in card and not card.get("form")
+            if not card.get("form") and ("cost" not in card or offer.get("verify_champion"))
         }
         has_lineup_evidence = any(
             facts.get(key) for key in ("units", "pairs", "components", "items", "targets", "board", "bench")
@@ -284,8 +284,8 @@ class MatchCoach:
                 lookups["official_synergies"] = self.references.synergy_reference(facts)
         if wants_chase and chase.get("target_stars") and chase.get("own") is not None:
             lookups["official_pool"] = self.references.chase_reference(chase)
-        if missing_prices:
-            lookups["shop_prices"] = self.references.shop_prices(missing_prices)
+        if shop_price_names:
+            lookups["shop_prices"] = self.references.shop_prices(shop_price_names)
 
         if lookups:
             try:
