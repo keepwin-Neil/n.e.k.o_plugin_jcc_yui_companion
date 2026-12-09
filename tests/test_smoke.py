@@ -31,6 +31,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
         "set_game_chat_mode",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
         "tactics_search", "tactics_refresh_catalogue",
+        "tactics_pick_lineup", "tactics_ask_lineup", "tactics_videos", "tactics_matchup",
     }
     assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
 
@@ -47,6 +48,7 @@ def test_review_permissions_and_defaults() -> None:
     assert manifest["permissions"]["require"]["system.network:connect"]["hosts"] == [
         "jcc.qq.com",
         "game.gtimg.cn",
+        "api.bilibili.com",
     ]
 
 

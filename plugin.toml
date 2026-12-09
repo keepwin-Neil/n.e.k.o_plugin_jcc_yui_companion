@@ -70,6 +70,18 @@ id = "tactics_search"
 [[plugin.entries]]
 id = "tactics_refresh_catalogue"
 
+[[plugin.entries]]
+id = "tactics_pick_lineup"
+
+[[plugin.entries]]
+id = "tactics_ask_lineup"
+
+[[plugin.entries]]
+id = "tactics_videos"
+
+[[plugin.entries]]
+id = "tactics_matchup"
+
 [plugin_runtime]
 enabled = true
 auto_start = false
@@ -78,4 +90,4 @@ startup_failure = "fail"
 
 [permissions.require]
 "plugin_sdk.main_agent.messages:push" = { reason = "提交陪玩邀请、看图反馈和聊天模式提示，并把确认要看的棋盘交给角色会话。" }
-"system.network:connect" = { reason = "查询金铲铲之战官网的公开赛季和图鉴资料。", hosts = ["jcc.qq.com", "game.gtimg.cn"] }
+"system.network:connect" = { reason = "查询金铲铲之战官网的公开赛季和图鉴资料，并在战术面板搜索 B 站攻略视频。", hosts = ["jcc.qq.com", "game.gtimg.cn", "api.bilibili.com"] }

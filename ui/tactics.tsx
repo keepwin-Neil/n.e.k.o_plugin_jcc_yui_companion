@@ -1,4 +1,4 @@
-import { ActionButton, Alert, Button, Card, Heading, Inline, Page, RefreshButton, Stack, StatusBadge, Text, useEffect, useState } from "@neko/plugin-ui"
+import { ActionButton, Alert, Button, Card, FileDownload, Heading, Inline, Page, RefreshButton, Stack, StatusBadge, Text, useEffect, useState } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
 const metrics = ["round", "health", "gold", "level"] as const
@@ -8,13 +8,19 @@ const searchCategories = ["auto", "hero", "trait", "equipment", "augment"] as co
 type Metric = typeof metrics[number]
 type Outcome = typeof outcomes[number]
 type DisplayMode = "normal" | "focus" | "fullscreen"
+const sections = ["match", "lineup", "equipment", "matchup", "videos", "library"] as const
+type Section = typeof sections[number]
+type LineupPath = "fit" | "search" | "browse"
+type BoardUnit = { hero: string; carry: boolean; items: string[]; row: number; col: number }
 type Lineup = {
   name: string
   lineup_id: string
   units: string[]
   carries: { hero: string; form?: string; items: string[] }[]
+  board?: BoardUnit[]
   fit?: {
     matching_units: string[]
+    missing_units?: string[]
     carry?: string
     carry_form?: string
     equipped_items?: string[]
@@ -28,7 +34,8 @@ type Lineup = {
   author?: string
 }
 type LineupResult = {
-  mode: "fit" | "browse"
+  mode: "fit" | "browse" | "search"
+  query?: string
   status: "ok" | "not_found" | "needs_board" | "unavailable" | "updated"
   entries: Lineup[]
   season?: string
@@ -49,6 +56,41 @@ type TacticsState = {
   search?: SearchResult | null
   catalogue?: CatalogueStatus
   catalogue_refresh?: { status: "refreshing" | "current" | "stale" | "unavailable"; version?: string } | null
+  target_lineup?: { lineup: Lineup; progress: { have: string[]; missing: string[] } | null } | null
+  lineup_question?: { lineup_id: string; name: string; question: string; submitted: boolean } | null
+  videos?: VideoResult | null
+  matchup?: Matchup | null
+}
+type Video = {
+  title: string
+  author: string
+  url: string
+  duration: string
+  plays: number | null
+  published: string
+  description: string
+}
+type VideoResult = {
+  status: "ok" | "not_found" | "unavailable" | "query_required"
+  keyword?: string
+  search_url?: string
+  videos?: Video[]
+}
+type Matchup = {
+  status: "ok" | "placeholder" | "needs_board" | "unavailable"
+  placeholder: boolean
+  source?: string
+  version?: string
+  updated_at?: string
+  message?: string
+  opponents?: { player?: string; lineup?: string; carry?: string; threat?: number; counters?: string[]; positioning?: string }[]
+  items?: { item: string; target?: string; fit?: number; strength?: number; state: "worn" | "ready" | "craft" | "suggested"; reason?: string }[]
+  crafts?: { components: string[]; item: string; target?: string; score?: number; reason?: string }[]
+  augments?: { name: string; tier?: string; strength?: number; synergy?: number; reason?: string }[]
+  streak?: { kind: "win" | "loss"; count: number; source?: string }
+  carousel?: { hero: string; item?: string; score?: number; reason?: string }[]
+  needs?: { kind: "unit" | "item" | "trait" | "level" | "gold"; label: string; priority?: number; detail?: string }[]
+  units?: { hero: string; star?: number; stats?: Record<string, string | number>; note?: string }[]
 }
 type Translate = PluginSurfaceProps<TacticsState>["t"]
 type SearchCategory = typeof searchCategories[number]
@@ -340,16 +382,305 @@ function CatalogueCard({ action, status, refresh, t, onResult, onError }: {
   )
 }
 
-function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate; key?: string }) {
+const theme = {
+  accent: "linear-gradient(135deg, #8b5cf6 0%, #ec4899 100%)",
+  accentSoft: "linear-gradient(135deg, rgba(139,92,246,0.16) 0%, rgba(236,72,153,0.12) 100%)",
+  gold: "linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%)",
+  line: "rgba(127,127,127,0.22)",
+  muted: "rgba(127,127,127,0.12)",
+  good: "#22c55e",
+  warn: "#f59e0b",
+  bad: "#ef4444",
+}
+const sectionIcons: Record<Section, string> = {
+  match: "🎯", lineup: "🧩", equipment: "🗡️", matchup: "⚔️", videos: "📺", library: "📚",
+}
+const needIcons: Record<string, string> = { unit: "♟️", item: "🛡️", trait: "🔗", level: "⬆️", gold: "🪙" }
+
+function scoreColor(value: number) {
+  return value >= 75 ? theme.good : value >= 50 ? theme.warn : theme.bad
+}
+
+function Pane({ icon, title, extra, children }: { icon: string; title: string; extra?: any; children?: any }) {
+  return (
+    <div style={{
+      border: `1px solid ${theme.line}`, borderRadius: 14, padding: 14,
+      background: "rgba(127,127,127,0.04)", boxShadow: "0 1px 2px rgba(0,0,0,0.06)",
+    }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, flexWrap: "wrap", marginBottom: 10 }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 8, fontWeight: 700, fontSize: 15 }}>
+          <span style={{
+            width: 28, height: 28, borderRadius: 8, display: "inline-flex", alignItems: "center", justifyContent: "center",
+            background: theme.accentSoft, fontSize: 15,
+          }}>{icon}</span>
+          {title}
+        </div>
+        {extra}
+      </div>
+      <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>{children}</div>
+    </div>
+  )
+}
+
+function TileGrid({ children }: { children?: any }) {
+  return <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(230px, 1fr))", gap: 10 }}>{children}</div>
+}
+
+function Tile({ children, highlight }: { children?: any; highlight?: boolean; key?: any }) {
+  return (
+    <div style={{
+      borderRadius: 12, padding: 10, display: "flex", flexDirection: "column", gap: 6,
+      border: highlight ? "1px solid rgba(236,72,153,0.55)" : `1px solid ${theme.line}`,
+      background: highlight ? theme.accentSoft : "transparent",
+    }}>{children}</div>
+  )
+}
+
+function Chip({ children, tone }: { children?: any; tone?: "accent" | "gold" | "good" | "bad" | "plain"; key?: any }) {
+  const backgrounds = {
+    accent: theme.accent, gold: theme.gold, good: theme.good, bad: theme.bad, plain: theme.muted,
+  }
+  const solid = tone && tone !== "plain"
+  return (
+    <span style={{
+      display: "inline-flex", alignItems: "center", gap: 4, padding: "2px 9px", borderRadius: 999, fontSize: 12,
+      fontWeight: 600, background: backgrounds[tone ?? "plain"], color: solid ? "#fff" : "inherit", whiteSpace: "nowrap",
+    }}>{children}</span>
+  )
+}
+
+function Stars({ count }: { count?: number }) {
+  if (!count) return null
+  return <span style={{ color: "#f59e0b", letterSpacing: 1 }}>{"★".repeat(count)}</span>
+}
+
+function ScoreBar({ label, value }: { label: string; value?: number }) {
+  if (value == null) return null
+  return (
+    <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+      <span style={{ minWidth: 56, fontSize: 12, opacity: 0.8 }}>{label}</span>
+      <div style={{ flex: 1, height: 7, borderRadius: 999, background: theme.muted, overflow: "hidden" }}>
+        <div style={{ width: `${value}%`, height: "100%", borderRadius: 999, background: scoreColor(value), transition: "width .3s" }} />
+      </div>
+      <span style={{ minWidth: 26, fontSize: 12, fontWeight: 700, textAlign: "right", color: scoreColor(value) }}>{value}</span>
+    </div>
+  )
+}
+
+function TabBar({ options, current, t, onSelect }: {
+  options: readonly Section[]
+  current: Section
+  t: Translate
+  onSelect: (section: Section) => void
+}) {
+  return (
+    <div style={{ display: "flex", gap: 6, flexWrap: "wrap", padding: 4, borderRadius: 14, background: theme.muted }}>
+      {options.map((option) => {
+        const active = option === current
+        return (
+          <button
+            key={option}
+            type="button"
+            onClick={() => onSelect(option)}
+            style={{
+              border: "none", cursor: "pointer", borderRadius: 10, padding: "7px 13px", fontSize: 13, fontWeight: 600,
+              background: active ? theme.accent : "transparent", color: active ? "#fff" : "inherit",
+              boxShadow: active ? "0 2px 8px rgba(236,72,153,0.35)" : "none",
+            }}
+          >
+            {sectionIcons[option]} {t(`tactics.section.${option}`)}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function HeroHeader({ state, role, t, extra }: { state?: TacticsState | null; role: string; t: Translate; extra?: any }) {
+  const facts = state?.facts ?? {}
+  const streak = state?.matchup?.streak
+  const target = state?.target_lineup
+  const checking = state?.match_needs_confirmation === true
+  return (
+    <div style={{ borderRadius: 18, padding: 16, background: theme.accent, color: "#fff", boxShadow: "0 6px 20px rgba(139,92,246,0.3)" }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+        <div>
+          <div style={{ fontSize: 12, opacity: 0.85 }}>{t("tactics.heroCompanion", { role })}</div>
+          <div style={{ fontSize: 18, fontWeight: 800 }}>
+            {target ? t("tactics.heroTarget", { name: target.lineup.name }) : t("tactics.heroNoTarget")}
+          </div>
+        </div>
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap", alignItems: "center" }}>
+          {streak && (
+            <span style={{ padding: "3px 10px", borderRadius: 999, fontSize: 12, fontWeight: 700, background: "rgba(255,255,255,0.22)" }}>
+              {t(`tactics.streak.${streak.kind}`, { count: streak.count })}
+            </span>
+          )}
+          {extra}
+        </div>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(4, minmax(0, 1fr))", gap: 8, marginTop: 12 }}>
+        {metrics.map((key) => (
+          <div key={key} style={{ borderRadius: 12, padding: "8px 10px", background: "rgba(255,255,255,0.16)" }}>
+            <div style={{ fontSize: 11, opacity: 0.85 }}>{t(`tactics.metricLabel.${key}`)}</div>
+            <div style={{ fontSize: 20, fontWeight: 800 }}>{!checking && facts[key] != null ? String(facts[key]) : "—"}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function NeedsPane({ result, t }: { result?: Matchup | null; t: Translate }) {
+  if (!result?.needs?.length) return null
+  return (
+    <Pane icon="📋" title={t("tactics.needs")} extra={result.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined}>
+      {result.needs.map((need, index) => (
+        <div key={index} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+            <span>{needIcons[need.kind] ?? "•"}</span>
+            <span style={{ fontWeight: 600 }}>{need.label}</span>
+          </div>
+          <ScoreBar label={t("tactics.scorePriority")} value={need.priority} />
+          {need.detail && <span style={{ fontSize: 12, opacity: 0.8 }}>{need.detail}</span>}
+        </div>
+      ))}
+    </Pane>
+  )
+}
+
+function CarouselPane({ result, t }: { result?: Matchup | null; t: Translate }) {
+  if (!result?.carousel?.length) return null
+  return (
+    <Pane icon="🎠" title={t("tactics.carousel")} extra={result.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined}>
+      <TileGrid>
+        {result.carousel.map((pick, index) => (
+          <Tile key={index} highlight={index === 0}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+              {index === 0 && <Chip tone="accent">{t("tactics.carouselBest")}</Chip>}
+              <span style={{ fontWeight: 700 }}>{pick.hero}</span>
+              {pick.item && <Chip>{pick.item}</Chip>}
+            </div>
+            <ScoreBar label={t("tactics.scoreValue")} value={pick.score} />
+            {pick.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{pick.reason}</span>}
+          </Tile>
+        ))}
+      </TileGrid>
+    </Pane>
+  )
+}
+
+function UnitStatsPane({ result, t }: { result?: Matchup | null; t: Translate }) {
+  if (!result?.units?.length) return null
+  return (
+    <Pane icon="📊" title={t("tactics.unitStats")} extra={result.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined}>
+      <TileGrid>
+        {result.units.map((unit, index) => (
+          <Tile key={index}>
+            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
+              <span style={{ fontWeight: 700 }}>{unit.hero}</span>
+              <Stars count={unit.star} />
+            </div>
+            {unit.stats && (
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "2px 10px", fontSize: 12 }}>
+                {Object.entries(unit.stats).map(([name, value]) => (
+                  <div key={name} style={{ display: "flex", justifyContent: "space-between", gap: 6 }}>
+                    <span style={{ opacity: 0.75 }}>{name}</span>
+                    <span style={{ fontWeight: 700 }}>{String(value)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {unit.note && <span style={{ fontSize: 12, opacity: 0.8 }}>{unit.note}</span>}
+          </Tile>
+        ))}
+      </TileGrid>
+    </Pane>
+  )
+}
+
+const boardRows = [0, 1, 2, 3]
+const boardColumns = [0, 1, 2, 3, 4, 5, 6]
+
+function BoardGrid({ units, t }: { units: BoardUnit[]; t: Translate }) {
+  const [flipped, setFlipped] = useState(false)
+  const rows = flipped ? [...boardRows].reverse() : boardRows
+  const cell = (row: number, col: number) => units.find((unit) => unit.row === row && unit.col === col)
+  const hex = "polygon(50% 0%, 100% 25%, 100% 75%, 50% 100%, 0% 75%, 0% 25%)"
+  return (
+    <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+        <span style={{ fontSize: 12, opacity: 0.75 }}>{t("tactics.boardHint")}</span>
+        <Button onClick={() => setFlipped(!flipped)}>{t("tactics.boardFlip")}</Button>
+      </div>
+      <div style={{
+        display: "flex", flexDirection: "column", alignItems: "center", padding: "10px 6px", borderRadius: 12,
+        background: "linear-gradient(180deg, rgba(139,92,246,0.10), rgba(236,72,153,0.06))",
+      }}>
+        {rows.map((row, index) => (
+          <div key={row} style={{ display: "flex", gap: 4, marginTop: index ? -9 : 0, transform: row % 2 ? "translateX(25px)" : "none" }}>
+            {boardColumns.map((col) => {
+              const unit = cell(row, col)
+              return (
+                <div
+                  key={col}
+                  title={unit ? [unit.hero, ...unit.items].join(" · ") : ""}
+                  style={{
+                    width: 46, height: 52, clipPath: hex, display: "flex", alignItems: "center", justifyContent: "center",
+                    background: unit?.carry ? theme.gold : unit ? theme.accent : "rgba(127,127,127,0.18)",
+                    color: unit ? "#fff" : "inherit",
+                  }}
+                >
+                  <span style={{
+                    fontSize: 10, lineHeight: "12px", fontWeight: 700, textAlign: "center", padding: "0 4px",
+                    overflow: "hidden", maxHeight: 36, textShadow: unit ? "0 1px 2px rgba(0,0,0,0.35)" : "none",
+                  }}>
+                    {unit?.hero ?? ""}
+                  </span>
+                </div>
+              )
+            })}
+          </div>
+        ))}
+      </div>
+      <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+        <Chip tone="gold">{t("tactics.boardCarry")}</Chip>
+        {units.filter((unit) => unit.carry && unit.items.length).map((unit) => (
+          <Chip key={unit.hero}>{unit.hero}：{unit.items.join(" · ")}</Chip>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+type LineupActions = {
+  pick?: EquipmentAction
+  ask?: EquipmentAction
+  videos?: EquipmentAction
+}
+
+function LineupCard({ lineup, t, actions, targeted, onResult, onError, onVideos }: {
+  lineup: Lineup
+  t: Translate
+  actions: LineupActions
+  targeted: boolean
+  onResult: () => void
+  onError: (problem: Error) => void
+  onVideos: () => void
+  key?: string
+}) {
   const fit = lineup.fit
   const matchedCarry = [fit?.carry_form, fit?.carry].filter(Boolean).join(" ")
   return (
-    <Card>
+    <Pane icon={targeted ? "⭐" : "🧩"} title={lineup.name} extra={targeted ? <Chip tone="accent">{t("tactics.targeted")}</Chip> : undefined}>
       <Stack gap={8}>
-        <Heading>{lineup.name}</Heading>
+        {lineup.board?.length ? <BoardGrid units={lineup.board} t={t} /> : null}
         {lineup.units.length > 0 && <Text>{t("tactics.roster", { units: lineup.units.join(" · ") })}</Text>}
         {fit && fit.matching_units.length > 0 && (
           <Text>{t("tactics.inHand", { units: fit.matching_units.join(" · ") })}</Text>
+        )}
+        {fit?.missing_units && fit.missing_units.length > 0 && (
+          <Text>{t("tactics.missingUnits", { units: fit.missing_units.join(" · ") })}</Text>
         )}
         {fit?.equipped_items && fit.equipped_items.length > 0 && (
           <Text>{t("tactics.lineupEquipped", { hero: matchedCarry, items: fit.equipped_items.join(" · ") })}</Text>
@@ -374,8 +705,347 @@ function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate; key?: string 
           lineup[part] && <Text key={part}>{t(`tactics.${part}`, { detail: lineup[part] })}</Text>
         ))}
         {lineup.author && <Text>{t("tactics.author", { name: lineup.author })}</Text>}
+        <Inline gap={8} wrap>
+          {actions.pick && !targeted && (
+            <ActionButton action={actions.pick} values={{ lineup_id: lineup.lineup_id }} tone="primary" onResult={onResult} onError={onError}>
+              {t("tactics.pickLineup")}
+            </ActionButton>
+          )}
+          {actions.ask && (
+            <ActionButton action={actions.ask} values={{ lineup_id: lineup.lineup_id }} onResult={onResult} onError={onError}>
+              {t("tactics.askLineupDefault")}
+            </ActionButton>
+          )}
+          {actions.videos && (
+            <ActionButton
+              action={actions.videos}
+              values={{ query: lineup.name.slice(0, 30) }}
+              onResult={() => { onResult(); onVideos() }}
+              onError={onError}
+            >
+              {t("tactics.findVideos")}
+            </ActionButton>
+          )}
+        </Inline>
       </Stack>
-    </Card>
+    </Pane>
+  )
+}
+
+function TargetLineupCard({ target, question, actions, role, t, onResult, onError }: {
+  target: NonNullable<TacticsState["target_lineup"]>
+  question?: TacticsState["lineup_question"]
+  actions: LineupActions
+  role: string
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
+  const [text, setText] = useState("")
+  const { lineup, progress } = target
+  const total = lineup.units.length
+  return (
+    <Pane
+      icon="⭐"
+      title={t("tactics.targetTitle", { name: lineup.name })}
+      extra={actions.pick && (
+        <ActionButton action={actions.pick} values={{ lineup_id: "" }} onResult={onResult} onError={onError}>
+          {t("tactics.clearTarget")}
+        </ActionButton>
+      )}
+    >
+      <Stack gap={8}>
+        {progress ? (
+          <>
+            <ScoreBar label={t("tactics.targetProgress", { have: progress.have.length, total })} value={total ? Math.round(100 * progress.have.length / total) : 0} />
+            {progress.missing.length > 0 && <Text>{t("tactics.missingUnits", { units: progress.missing.join(" · ") })}</Text>}
+          </>
+        ) : <Text>{t("tactics.targetNoBoard")}</Text>}
+        {actions.ask && (
+          <Inline gap={8} wrap align="end">
+            <label style={{ flex: 1, minWidth: 180 }}>
+              {t("tactics.askLineupLabel", { role })}
+              <input
+                value={text}
+                onChange={(event) => setText(event.currentTarget.value)}
+                maxLength={80}
+                placeholder={t("tactics.askLineupPlaceholder")}
+                style={fieldStyle}
+              />
+            </label>
+            <ActionButton
+              action={actions.ask}
+              values={{ lineup_id: lineup.lineup_id, question: text.trim() }}
+              tone="primary"
+              onResult={() => { setText(""); onResult() }}
+              onError={onError}
+            >
+              {t("tactics.askLineupSend", { role })}
+            </ActionButton>
+          </Inline>
+        )}
+        {question && question.lineup_id === lineup.lineup_id && (
+          <Text>{t(question.submitted ? "tactics.askLineupSubmitted" : "tactics.askLineupNotSubmitted", { role })}</Text>
+        )}
+      </Stack>
+    </Pane>
+  )
+}
+
+function LineupSection({ state, find, actions, role, t, onResult, onError, onVideos }: {
+  state?: TacticsState | null
+  find: EquipmentAction
+  actions: LineupActions
+  role: string
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+  onVideos: () => void
+}) {
+  const lineups = state?.lineups
+  const checkingMatch = state?.match_needs_confirmation === true
+  const [path, setPath] = useState<LineupPath | null>(lineups?.mode ?? null)
+  const [query, setQuery] = useState(lineups?.query ?? "")
+  const target = state?.target_lineup
+  const paths: LineupPath[] = checkingMatch ? ["search", "browse"] : ["fit", "search", "browse"]
+  return (
+    <Stack gap={12}>
+      {target && (
+        <TargetLineupCard target={target} question={state?.lineup_question} actions={actions} role={role} t={t} onResult={onResult} onError={onError} />
+      )}
+      <Pane icon="💬" title={t("tactics.consultTitle")}>
+        <Stack gap={10}>
+          <Text>{t("tactics.consultStep1")}</Text>
+          <Inline gap={8} wrap>
+            {paths.map((option) => (
+              <Button key={option} tone={path === option ? "success" : "default"} onClick={() => setPath(option)}>
+                {t(`tactics.consultPath.${option}`)}
+              </Button>
+            ))}
+          </Inline>
+          {path === "fit" && (
+            <Stack gap={6}>
+              <Text>{state?.has_lineup_facts ? t("tactics.fitBasis") : t("tactics.lineupStatus.needs_board")}</Text>
+              <Inline gap={8}>
+                <ActionButton action={find} values={{ mode: "fit" }} tone="primary" onResult={onResult} onError={onError}>
+                  {t("tactics.fit")}
+                </ActionButton>
+              </Inline>
+            </Stack>
+          )}
+          {path === "search" && (
+            <Inline gap={8} wrap align="end">
+              <label style={{ flex: 1, minWidth: 180 }}>
+                {t("tactics.consultQuery")}
+                <input value={query} onChange={(event) => setQuery(event.currentTarget.value)} maxLength={30} style={fieldStyle} />
+              </label>
+              <ActionButton action={find} values={{ mode: "search", query: query.trim() }} tone="primary" onResult={onResult} onError={onError}>
+                {t("tactics.consultSearch")}
+              </ActionButton>
+            </Inline>
+          )}
+          {path === "browse" && (
+            <Inline gap={8}>
+              <ActionButton action={find} values={{ mode: "browse" }} tone="primary" onResult={onResult} onError={onError}>
+                {t("tactics.browse")}
+              </ActionButton>
+            </Inline>
+          )}
+        </Stack>
+      </Pane>
+      {lineups?.status === "ok" ? (
+        <>
+          <Text>{t("tactics.consultStep2")}</Text>
+          {lineups.season && <Text>{t("tactics.guideVersion", { season: lineups.season, version: lineups.version })}</Text>}
+          {lineups.stale && <Alert tone="warning" message={t("tactics.cache")} />}
+          {lineups.entries.map((lineup) => (
+            <LineupCard
+              key={lineup.lineup_id}
+              lineup={lineup}
+              t={t}
+              actions={actions}
+              targeted={target?.lineup.lineup_id === lineup.lineup_id}
+              onResult={onResult}
+              onError={onError}
+              onVideos={onVideos}
+            />
+          ))}
+        </>
+      ) : lineups ? (
+        <Text>{t(`tactics.lineupStatus.${lineups.status}`)}</Text>
+      ) : null}
+    </Stack>
+  )
+}
+
+function MatchupSection({ result, action, checkingMatch, t, onResult, onError }: {
+  result?: Matchup | null
+  action?: EquipmentAction
+  checkingMatch: boolean
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
+  const sample = result?.placeholder ? <Chip>{t("tactics.sample")}</Chip> : undefined
+  return (
+    <Stack gap={12}>
+      <Pane
+        icon="⚔️"
+        title={t("tactics.matchup")}
+        extra={action && !checkingMatch && (
+          <ActionButton action={action} values={{}} tone="primary" onResult={onResult} onError={onError}>
+            {t("tactics.matchupLoad")}
+          </ActionButton>
+        )}
+      >
+        <span style={{ fontSize: 13, opacity: 0.8 }}>{t("tactics.matchupHint")}</span>
+        {result?.placeholder && <Alert tone="info" message={t("tactics.matchupPlaceholder")} />}
+        {result?.message && <Text>{result.message}</Text>}
+        {result && (result.source || result.version) && (
+          <span style={{ fontSize: 12, opacity: 0.7 }}>
+            {t("tactics.matchupSource", { source: result.source ?? "", version: result.version ?? "", updated: result.updated_at ?? "" })}
+          </span>
+        )}
+        {result && !["ok", "placeholder"].includes(result.status) && <Text>{t(`tactics.matchupStatus.${result.status}`)}</Text>}
+      </Pane>
+      {!!result?.opponents?.length && (
+        <Pane icon="👁️" title={t("tactics.matchupOpponents")} extra={sample}>
+          <TileGrid>
+            {result.opponents.map((opponent, index) => (
+              <Tile key={index} highlight={(opponent.threat ?? 0) >= 75}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontWeight: 700 }}>{opponent.player}</span>
+                  {opponent.lineup && <Chip>{opponent.lineup}</Chip>}
+                </div>
+                {opponent.carry && <span style={{ fontSize: 12 }}>{t("tactics.matchupCarry", { hero: opponent.carry })}</span>}
+                <ScoreBar label={t("tactics.scoreThreat")} value={opponent.threat} />
+                {!!opponent.counters?.length && (
+                  <div style={{ display: "flex", gap: 4, flexWrap: "wrap" }}>
+                    {opponent.counters.map((counter) => <Chip key={counter} tone="good">{counter}</Chip>)}
+                  </div>
+                )}
+                {opponent.positioning && <span style={{ fontSize: 12, opacity: 0.8 }}>{opponent.positioning}</span>}
+              </Tile>
+            ))}
+          </TileGrid>
+        </Pane>
+      )}
+      {!!result?.items?.length && (
+        <Pane icon="🛡️" title={t("tactics.matchupItems")} extra={sample}>
+          <TileGrid>
+            {result.items.map((item, index) => (
+              <Tile key={index}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontWeight: 700 }}>{item.item}</span>
+                  <Chip tone={item.state === "worn" || item.state === "ready" ? "good" : item.state === "craft" ? "accent" : "plain"}>
+                    {t(`tactics.itemState.${item.state}`)}
+                  </Chip>
+                </div>
+                {item.target && <span style={{ fontSize: 12 }}>{t("tactics.itemTarget", { hero: item.target })}</span>}
+                <ScoreBar label={t("tactics.scoreFit")} value={item.fit} />
+                <ScoreBar label={t("tactics.scoreStrength")} value={item.strength} />
+                {item.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{item.reason}</span>}
+              </Tile>
+            ))}
+          </TileGrid>
+        </Pane>
+      )}
+      {!!result?.crafts?.length && (
+        <Pane icon="⚒️" title={t("tactics.matchupCrafts")} extra={sample}>
+          {result.crafts.map((craft, index) => (
+            <Tile key={index}>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                {craft.components.map((part, partIndex) => <Chip key={partIndex}>{part}</Chip>)}
+                <span>→</span>
+                <span style={{ fontWeight: 700 }}>{craft.item}</span>
+                {craft.target && <span style={{ fontSize: 12, opacity: 0.8 }}>{t("tactics.itemTarget", { hero: craft.target })}</span>}
+              </div>
+              <ScoreBar label={t("tactics.scoreValue")} value={craft.score} />
+              {craft.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{craft.reason}</span>}
+            </Tile>
+          ))}
+        </Pane>
+      )}
+      {!!result?.augments?.length && (
+        <Pane icon="💠" title={t("tactics.matchupAugments")} extra={sample}>
+          <TileGrid>
+            {result.augments.map((augment, index) => (
+              <Tile key={index}>
+                <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                  <span style={{ fontWeight: 700 }}>{augment.name}</span>
+                  {augment.tier && <Chip tone={augment.tier.includes("彩") ? "accent" : augment.tier.includes("金") ? "gold" : "plain"}>{augment.tier}</Chip>}
+                </div>
+                <ScoreBar label={t("tactics.scoreStrength")} value={augment.strength} />
+                <ScoreBar label={t("tactics.scoreSynergy")} value={augment.synergy} />
+                {augment.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{augment.reason}</span>}
+              </Tile>
+            ))}
+          </TileGrid>
+        </Pane>
+      )}
+      <UnitStatsPane result={result} t={t} />
+    </Stack>
+  )
+}
+
+function VideoSection({ result, action, suggestion, t, onResult, onError }: {
+  result?: VideoResult | null
+  action: EquipmentAction
+  suggestion: string
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
+  const [query, setQuery] = useState("")
+  const value = query.trim() || suggestion
+  return (
+    <Stack gap={12}>
+      <Pane icon="📺" title={t("tactics.videos")}>
+        <Stack gap={8}>
+          <Text>{t("tactics.videosHint")}</Text>
+          <Inline gap={8} wrap align="end">
+            <label style={{ flex: 1, minWidth: 180 }}>
+              {t("tactics.videosQuery")}
+              <input
+                value={query}
+                onChange={(event) => setQuery(event.currentTarget.value)}
+                maxLength={40}
+                placeholder={suggestion}
+                style={fieldStyle}
+              />
+            </label>
+            <ActionButton action={action} values={{ query: value }} tone="primary" onResult={onResult} onError={onError}>
+              {t("tactics.videosRun")}
+            </ActionButton>
+          </Inline>
+          {result?.keyword && <Text>{t("tactics.videosKeyword", { keyword: result.keyword })}</Text>}
+          {result?.status === "unavailable" && <Alert tone="warning" message={t("tactics.videosUnavailable")} />}
+          {result?.status === "not_found" && <Text>{t("tactics.videosNotFound")}</Text>}
+          {result?.search_url && (
+            <Inline gap={8}>
+              <FileDownload href={result.search_url} label={t("tactics.videosOpenSearch")} tone="default" />
+            </Inline>
+          )}
+        </Stack>
+      </Pane>
+      {result?.videos?.map((video) => (
+        <Tile key={video.url}>
+          <Stack gap={4}>
+            <span style={{ fontWeight: 700, fontSize: 14 }}>▶ {video.title}</span>
+            <Text>{[
+              video.author && t("tactics.videoAuthor", { name: video.author }),
+              video.duration,
+              video.plays != null && t("tactics.videoPlays", { count: video.plays }),
+              video.published,
+            ].filter(Boolean).join(" · ")}</Text>
+            {video.description && <Text>{video.description}</Text>}
+            <Inline gap={8}>
+              <FileDownload href={video.url} label={t("tactics.videoOpen")} tone="default" />
+            </Inline>
+          </Stack>
+        </Tile>
+      ))}
+    </Stack>
   )
 }
 
@@ -383,27 +1053,43 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   const { actions, state, t } = props
   const [error, setError] = useState("")
   const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
+  const [section, setSection] = useState<Section>("match")
   const findLineups = actions.find(({ id }) => id === "tactics_lineups")
   const loadEquipment = actions.find(({ id }) => id === "tactics_equipment")
   const reportOutcome = actions.find(({ id }) => id === "tactics_reaction")
   const askReaction = actions.find(({ id }) => id === "tactics_ask_reaction")
   const searchCatalogue = actions.find(({ id }) => id === "tactics_search")
   const refreshCatalogue = actions.find(({ id }) => id === "tactics_refresh_catalogue")
+  const pickLineup = actions.find(({ id }) => id === "tactics_pick_lineup")
+  const askLineup = actions.find(({ id }) => id === "tactics_ask_lineup")
+  const findVideos = actions.find(({ id }) => id === "tactics_videos")
+  const loadMatchup = actions.find(({ id }) => id === "tactics_matchup")
+  const lineupActions: LineupActions = { pick: pickLineup, ask: askLineup, videos: findVideos }
   const enabled = Boolean(findLineups)
   const role = state?.role ?? "YUI"
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
   const clearError = () => setError("")
   const visibleMetrics = metrics.filter((key) => state?.facts?.[key] != null)
-  const lineups = state?.lineups
   const reaction = state?.reaction
   const reactionDelivery = state?.reaction_delivery
   const checkingMatch = state?.match_needs_confirmation === true
+  const target = state?.target_lineup
   const reactionWasSubmitted = Boolean(
     reactionDelivery?.submitted
     && reactionDelivery.outcome === reaction?.outcome
     && reactionDelivery.persona === reaction?.persona
     && reactionDelivery.round === reaction?.round,
   )
+  const available: Record<Section, boolean> = {
+    match: enabled,
+    lineup: Boolean(findLineups),
+    equipment: Boolean(loadEquipment),
+    matchup: Boolean(loadMatchup),
+    videos: Boolean(findVideos),
+    library: enabled,
+  }
+  const visibleSections = sections.filter((option) => available[option])
+  const current = available[section] ? section : visibleSections[0]
 
   useEffect(() => {
     let mounted = true
@@ -456,131 +1142,135 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
 
   return (
     <Page title={t("tactics.title")} subtitle={t("tactics.subtitle")}>
-      <Stack gap={16}>
+      <Stack gap={14}>
         {!enabled && <Alert tone="warning" message={t("panel.startPlugin")} />}
         {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
         {enabled && (
-          <Card>
-            <Stack gap={10}>
-              <Inline gap={10} wrap align="center" justify="space-between">
-                <Heading>{t("tactics.match")}</Heading>
-                <Inline gap={8} wrap>
-                  <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
-                    {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
-                  </Button>
-                  <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
-                </Inline>
-              </Inline>
-              {visibleMetrics.length ? (
-                <Inline gap={8} wrap>
-                  {visibleMetrics.map((key) => (
-                    <StatusBadge key={key} tone="default">{t(`tactics.metric.${key}`, { value: state?.facts?.[key] })}</StatusBadge>
-                  ))}
-                </Inline>
-              ) : !checkingMatch && <Text>{t("tactics.noFacts")}</Text>}
-              {state?.advice?.length ? (
-                <Stack gap={6}>
-                  <Text>{t("tactics.advice", { round: state.advice_round })}</Text>
-                  {state.advice.map((advice, index) => (
-                    <Stack key={index} gap={2}>
-                      <Text>{advice.next}</Text>
-                      {advice.reason && <Text>{advice.reason}</Text>}
-                      {advice.recheck && <Text>{advice.recheck}</Text>}
-                    </Stack>
-                  ))}
-                </Stack>
-              ) : null}
-            </Stack>
-          </Card>
+          <HeroHeader
+            state={state}
+            role={role}
+            t={t}
+            extra={(
+              <>
+                <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
+                  {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
+                </Button>
+                <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
+              </>
+            )}
+          />
         )}
-        {findLineups && (
-          <Card>
-            <Stack gap={12}>
-              <Heading>{t("tactics.lineups")}</Heading>
-              <Inline gap={8} wrap>
-                {!checkingMatch && (
-                  <ActionButton action={findLineups} values={{ mode: "fit" }} tone="primary" onResult={clearError} onError={showError}>
-                    {t("tactics.fit")}
-                  </ActionButton>
-                )}
-                <ActionButton action={findLineups} values={{ mode: "browse" }} onResult={clearError} onError={showError}>
-                  {t("tactics.browse")}
-                </ActionButton>
-              </Inline>
-              {lineups?.status === "ok" ? (
-                <>
-                  <Text>{t(lineups.mode === "fit" ? "tactics.fitBasis" : "tactics.guideBasis")}</Text>
-                  {lineups.season && <Text>{t("tactics.guideVersion", { season: lineups.season, version: lineups.version })}</Text>}
-                  {lineups.stale && <Alert tone="warning" message={t("tactics.cache")} />}
-                  {lineups.entries.map((lineup) => <LineupCard key={lineup.lineup_id} lineup={lineup} t={t} />)}
-                </>
-              ) : lineups ? (
-                <Text>{t(`tactics.lineupStatus.${lineups.status}`)}</Text>
-              ) : !state?.has_lineup_facts && !checkingMatch ? (
-                <Text>{t("tactics.lineupStatus.needs_board")}</Text>
-              ) : null}
-            </Stack>
-          </Card>
-        )}
-        {searchCatalogue && (
-          <SearchCard action={searchCatalogue} result={state?.search} role={role} t={t} onResult={clearError} onError={showError} />
-        )}
-        {loadEquipment && !checkingMatch && (
-          <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} />
-        )}
-        {reportOutcome && !checkingMatch && (
-          <Card>
-            <Stack gap={10}>
-              <Heading>{t("tactics.cheers")}</Heading>
-              <Inline gap={8} wrap>
-                {outcomes.map((outcome) => (
-                  <ActionButton
-                    key={outcome}
-                    action={reportOutcome}
-                    values={{ outcome }}
-                    tone={reaction?.outcome === outcome ? "primary" : "default"}
-                    onResult={clearError}
-                    onError={showError}
-                  >
-                    {t(`tactics.outcome.${outcome}`)}
-                  </ActionButton>
+        {enabled && <TabBar options={visibleSections} current={current} t={t} onSelect={setSection} />}
+        {error && <Alert tone="danger" message={error} />}
+        {current === "match" && (
+          <>
+            {!visibleMetrics.length && !checkingMatch && <Text>{t("tactics.noFacts")}</Text>}
+            {state?.advice?.length ? (
+              <Pane icon="💡" title={t("tactics.advice", { round: state.advice_round })}>
+                {state.advice.map((advice, index) => (
+                  <div key={index} style={{ borderLeft: "3px solid #ec4899", paddingLeft: 10, display: "flex", flexDirection: "column", gap: 2 }}>
+                    <span style={{ fontWeight: 600 }}>{advice.next}</span>
+                    {advice.reason && <span style={{ fontSize: 12, opacity: 0.8 }}>{advice.reason}</span>}
+                    {advice.recheck && <span style={{ fontSize: 12, opacity: 0.8 }}>{advice.recheck}</span>}
+                  </div>
                 ))}
-              </Inline>
-              {reaction && (
-                <>
-                  {reaction.round && <Text>{t("tactics.reactionRound", { round: reaction.round })}</Text>}
-                  <Text>{t(
-                    reactionWasSubmitted ? "tactics.responseSubmitted" : "tactics.responseNotSubmitted",
-                    { role },
-                  )}</Text>
-                  {askReaction && (
-                    <Inline gap={8} align="center" wrap>
+              </Pane>
+            ) : null}
+            <NeedsPane result={state?.matchup} t={t} />
+            <CarouselPane result={state?.matchup} t={t} />
+            {target ? (
+              <TargetLineupCard target={target} question={state?.lineup_question} actions={lineupActions} role={role} t={t} onResult={clearError} onError={showError} />
+            ) : findLineups && (
+              <Pane icon="🧩" title={t("tactics.noTarget")} extra={<Button tone="success" onClick={() => setSection("lineup")}>{t("tactics.goConsult")}</Button>} />
+            )}
+            {reportOutcome && !checkingMatch && (
+              <Pane icon="🎉" title={t("tactics.cheers")}>
+                <Stack gap={10}>
+                  <Inline gap={8} wrap>
+                    {outcomes.map((outcome) => (
                       <ActionButton
-                        action={askReaction}
-                        values={{}}
-                        onResult={() => { clearError(); void props.api.refresh() }}
+                        key={outcome}
+                        action={reportOutcome}
+                        values={{ outcome }}
+                        tone={reaction?.outcome === outcome ? "primary" : "default"}
+                        onResult={clearError}
                         onError={showError}
                       >
-                        {t("tactics.askAgain", { role })}
+                        {t(`tactics.outcome.${outcome}`)}
                       </ActionButton>
-                    </Inline>
+                    ))}
+                  </Inline>
+                  {reaction && (
+                    <>
+                      {reaction.round && <Text>{t("tactics.reactionRound", { round: reaction.round })}</Text>}
+                      <Text>{t(
+                        reactionWasSubmitted ? "tactics.responseSubmitted" : "tactics.responseNotSubmitted",
+                        { role },
+                      )}</Text>
+                      {askReaction && (
+                        <Inline gap={8} align="center" wrap>
+                          <ActionButton
+                            action={askReaction}
+                            values={{}}
+                            onResult={() => { clearError(); void props.api.refresh() }}
+                            onError={showError}
+                          >
+                            {t("tactics.askAgain", { role })}
+                          </ActionButton>
+                        </Inline>
+                      )}
+                    </>
                   )}
-                </>
-              )}
-            </Stack>
-          </Card>
+                </Stack>
+              </Pane>
+            )}
+          </>
         )}
-        {enabled && (
-          <CatalogueCard
-            action={refreshCatalogue}
-            status={state?.catalogue}
-            refresh={state?.catalogue_refresh}
+        {current === "lineup" && findLineups && (
+          <LineupSection
+            state={state}
+            find={findLineups}
+            actions={lineupActions}
+            role={role}
+            t={t}
+            onResult={clearError}
+            onError={showError}
+            onVideos={() => setSection("videos")}
+          />
+        )}
+        {current === "equipment" && loadEquipment && (
+          checkingMatch
+            ? <Text>{t("tactics.confirmMatch")}</Text>
+            : <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} />
+        )}
+        {current === "matchup" && (
+          <MatchupSection result={state?.matchup} action={loadMatchup} checkingMatch={checkingMatch} t={t} onResult={clearError} onError={showError} />
+        )}
+        {current === "videos" && findVideos && (
+          <VideoSection
+            result={state?.videos}
+            action={findVideos}
+            suggestion={target?.lineup.name ?? t("tactics.videosDefault")}
             t={t}
             onResult={clearError}
             onError={showError}
           />
         )}
-        {error && <Alert tone="danger" message={error} />}
+        {current === "library" && (
+          <>
+            {searchCatalogue && (
+              <SearchCard action={searchCatalogue} result={state?.search} role={role} t={t} onResult={clearError} onError={showError} />
+            )}
+            <CatalogueCard
+              action={refreshCatalogue}
+              status={state?.catalogue}
+              refresh={state?.catalogue_refresh}
+              t={t}
+              onResult={clearError}
+              onError={showError}
+            />
+          </>
+        )}
       </Stack>
     </Page>
   )

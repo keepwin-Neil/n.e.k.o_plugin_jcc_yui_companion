@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -26,6 +27,55 @@ from .season_rules import rules_for
 class LineupRecord(Record):
     roster: dict[str, str] = field(kw_only=True)
     carry_loadouts: dict[str, dict] = field(kw_only=True)
+
+
+BOARD_ROWS = 4
+BOARD_COLUMNS = 7
+POSITION_FIELDS = ("location", "position", "hero_position", "pos")
+
+
+def _position_numbers(value) -> tuple[int, int] | None:
+    if isinstance(value, dict):
+        row, column = value.get("row", value.get("y")), value.get("col", value.get("x"))
+    elif isinstance(value, (list, tuple)) and len(value) == 2:
+        row, column = value
+    elif isinstance(value, str) and (parts := re.findall(r"\d+", value)) and len(parts) == 2:
+        row, column = parts
+    else:
+        return None
+    try:
+        return int(row), int(column)
+    except (TypeError, ValueError):
+        return None
+
+
+def board_positions(units: list[tuple[dict, dict]]) -> list[dict]:
+    """Place guide units on the 4x7 board when the guide gives coordinates.
+
+    The official guide does not document its coordinate base, so a guide whose
+    coordinates never use 0 is read as 1-based. Guides with unreadable or
+    out-of-range coordinates get no grid rather than a wrong one.
+    """
+    found = []
+    for raw, unit in units:
+        position = next((pos for field in POSITION_FIELDS if (pos := _position_numbers(raw.get(field)))), None)
+        if position is None:
+            return []
+        found.append((position, unit))
+    if not found:
+        return []
+    rows = [row for (row, _), _ in found]
+    columns = [column for (_, column), _ in found]
+    one_based = min(rows) >= 1 and min(columns) >= 1
+    offset = 1 if one_based else 0
+    board, taken = [], set()
+    for (row, column), unit in found:
+        row, column = row - offset, column - offset
+        if not (0 <= row < BOARD_ROWS and 0 <= column < BOARD_COLUMNS) or (row, column) in taken:
+            return []
+        taken.add((row, column))
+        board.append({**unit, "row": row, "col": column})
+    return board
 
 
 def lineup_detail(row: dict) -> dict:
@@ -61,6 +111,7 @@ def lineup_records(
         positions = detail.get("hero_location")
         lineup_units: dict[str, str] = {}
         carries: dict[str, dict] = {}
+        placed: list[tuple[dict, dict]] = []
         for unit in positions if isinstance(positions, list) else []:
             if not isinstance(unit, dict):
                 continue
@@ -72,6 +123,15 @@ def lineup_records(
             label = f"{form} {hero_name}" if form else hero_name
             if len(lineup_units) < 12:
                 lineup_units[hero_id] = label
+            unit_items = [
+                clean(equipment[item_id]["name"])
+                for part in clean(unit.get("equipment_id")).split(",")
+                if (item_id := part.strip()) in equipment and equipment[item_id].get("name")
+            ][:3]
+            if len(placed) < 12:
+                placed.append((unit, {
+                    "hero": label, "carry": unit.get("is_carry_hero") is True, "items": unit_items,
+                }))
             if unit.get("is_carry_hero") is True and hero_id not in carries and len(carries) < 5:
                 items = [
                     clean(equipment[item_id]["name"])
@@ -105,6 +165,7 @@ def lineup_records(
             "lineup_id": lineup_id,
             "units": list(dict.fromkeys(lineup_units.values())),
             "carries": list(carries.values()),
+            "board": board_positions(placed),
             **strategy,
         }, tuple(dict.fromkeys(carry_names)), roster=lineup_units, carry_loadouts=carries))
     return records
@@ -211,6 +272,7 @@ def fit_lineups(
                 **record.result(),
                 "fit": {
                     "matching_units": matched_units,
+                    "missing_units": [label for hero_id, label in record.roster.items() if hero_id not in owned],
                     "requested_lineup": requested,
                     **(best_fit or {}),
                 },

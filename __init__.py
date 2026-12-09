@@ -87,17 +87,94 @@ class YuiJccCompanion(NekoPluginBase):
         id="tactics_lineups",
         input_schema={
             "type": "object",
-            "properties": {"mode": {"type": "string", "enum": list(LINEUP_MODES)}},
+            "properties": {
+                "mode": {"type": "string", "enum": list(LINEUP_MODES)},
+                "query": {"type": "string", "maxLength": 30},
+            },
             "required": ["mode"],
             "additionalProperties": False,
         },
         persist=False,
         timeout=14,
     )
-    async def tactics_lineups(self, mode: str, **_):
+    async def tactics_lineups(self, mode: str, query: str = "", **_):
         if mode not in LINEUP_MODES:
-            return Err(SdkError("请选择按本局推荐或浏览攻略。"))
-        return Ok(await self.tactics.load_lineups(mode))
+            return Err(SdkError("请选择按本局推荐、按主C或羁绊找，或浏览攻略。"))
+        result = await self.tactics.load_lineups(mode, query)
+        if result["status"] == "query_required":
+            return Err(SdkError("请输入想玩的主C、羁绊或阵容名。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.pickLineup", default="Set target lineup"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_pick_lineup",
+        input_schema={
+            "type": "object",
+            "properties": {"lineup_id": {"type": "string", "maxLength": 40}},
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_pick_lineup(self, lineup_id: str = "", **_):
+        if not lineup_id:
+            return Ok(self.tactics.clear_target())
+        result = self.tactics.pick_lineup(lineup_id)
+        if result["status"] != "ok":
+            return Err(SdkError("这套阵容已经不在列表里了，请重新查一次。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.askLineup", default="Ask about this lineup"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_ask_lineup",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "lineup_id": {"type": "string", "maxLength": 40},
+                "question": {"type": "string", "maxLength": 80},
+            },
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=5,
+    )
+    async def tactics_ask_lineup(self, lineup_id: str = "", question: str = "", **_):
+        result = self.tactics.ask_about_lineup(lineup_id, question)
+        if result["status"] == "not_found":
+            return Err(SdkError("先查出或选定一套阵容，再来问。"))
+        if result["status"] != "ok":
+            return Err(SdkError("这次没有把问题送到角色聊天，可以稍后再试。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.videos", default="Bilibili videos"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_videos",
+        input_schema={
+            "type": "object",
+            "properties": {"query": {"type": "string", "minLength": 1, "maxLength": 40}},
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_videos(self, query: str, **_):
+        if not isinstance(query, str) or not query.strip():
+            return Err(SdkError("请输入要找的阵容、弈子或问题。"))
+        return Ok(await self.tactics.search_videos(query))
+
+    @ui.action(label=tr("tactics.matchup", default="Matchups and builds"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_matchup",
+        input_schema={"type": "object", "additionalProperties": False},
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_matchup(self, **_):
+        result = await self.tactics.load_matchup()
+        if result["status"] == "match_confirmation":
+            return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
+        return Ok(result)
 
     @ui.action(label=tr("tactics.equipment", default="Equipment fit"), refresh_context=True)
     @plugin_entry(
