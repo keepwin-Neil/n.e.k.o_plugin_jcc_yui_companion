@@ -3,6 +3,7 @@
   "panel.subtitle": "Yui's companion status, match snapshot and quick controls.",
   "panel.waiting": "Waiting for the plugin",
   "panel.companionTitle": "Yui Companion Console",
+  "panel.openTacticsBrowser": "Open tactics in browser",
   "panel.openFocus": "Enter focus mode",
   "panel.exitFocus": "Exit focus mode",
   "panel.focusDeclined": "The panel was not expanded.",

@@ -2,14 +2,15 @@
 
 这是一个面向 Windows 上的金铲铲之战 PC 版和猫娘计划 N.E.K.O. v0.9.1 的陪伴插件。看棋盘需要在猫娘计划中配置可用的视觉模型。Yui 的回复和语音沿用你在猫娘计划里的角色与语音设置。
 
-**English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** shows match facts, matches published guides to your reported champions and items, and submits win or loss response requests to N.E.K.O. Either panel can enter the host's focus mode. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
+**English.** Yui JCC Companion is a Windows plugin for N.E.K.O. and Golden Spatula PC (金铲铲之战). Use **Chat only** for build, trait and augment questions, or **Watch and chat** to have your companion check the foreground game window. The **Yui Tactics Panel** shows match facts, matches published guides to your reported champions and items, and submits win or loss response requests to N.E.K.O. Use **Open tactics in browser** from the companion panel to view the same match in a browser. N.E.K.O. processes screenshots with your configured vision model. Third-party cloud providers receive the images when you use their service. Both panels follow the language selected in N.E.K.O.
 
 **采集边界**。插件只截取已识别的前台金铲铲游戏窗口，不读取游戏进程内存，不向游戏进程注入代码，也不模拟键盘输入、鼠标点击或拖拽。使用前请核对游戏规则，反作弊判定及账号处罚风险由使用者自行承担。
 
 审核说明包含所需权限、数据去向和复测步骤。[审核说明](REVIEW.md)
 
-## 0.9.45
+## 近期更新
 
+- 陪伴面板可在浏览器直接打开战术面板，沿用猫娘计划中正在运行的插件与对局状态。
 - 陪玩面板增加局面速览、游戏识别状态和专注模式，战术面板也可单独进入该模式。
 - 在战术面板报告单轮或整局结果后，插件会提交按当前人设生成回应的请求。面板只确认猫娘计划是否接受了请求，无法确认角色是否生成了回复或播放了语音。
 
@@ -26,6 +27,8 @@
 ## Yui 战术面板
 
 在插件详情打开「Yui 战术面板」，点「进入专注模式」可隐藏插件管理器的其他页面区域并展开面板。本局速览显示近期确认的回合、血量、金币和人口，以及已记住的建议。先告诉 Yui 手上的棋子和装备，再点「按本局推荐」。匹配时会考虑主 C 已穿的装备、空闲成装和能合的装备。同名弈子有多种形态时，可以报「场上是 K/DA 阿卡丽」。想在开局前找方向时，可直接点「浏览赛季攻略」。
+
+需要把战术面板挪到另一个窗口时，在「金铲铲陪伴」里点「在浏览器打开战术面板」。浏览器打开标签页时可将该标签页拖成单独的窗口。浏览器和桌宠共用猫娘计划当前的插件进程，请保持猫娘计划和插件运行。
 
 「装备适配与性价比」可沿用已报阵容和库存，也可以指定弈子、形态和最多三件装备。面板会列出适配理由、已持有成装、所需散件、装备格和装备效果。适配收益相同时，优先省散件的方案。
 

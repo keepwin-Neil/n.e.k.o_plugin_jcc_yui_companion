@@ -3,6 +3,7 @@ import {
   Alert,
   Button,
   Card,
+  FileDownload,
   Grid,
   Heading,
   Inline,
@@ -16,6 +17,8 @@ import {
   useState,
 } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
+
+const tacticsPath = "/ui/plugins/jcc_yui_companion?tab=panel&surface=tactics"
 
 type PersonaOption = { id: string; label: string; approach?: string; preview: string }
 type CatalogueIssue = { resource: string; status: "stale" | "unavailable"; checked_at?: string }
@@ -64,6 +67,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
   const watchAction = inviteToken ? answerInvitation : canStartWatching ? control : undefined
   const facts = state?.match_facts ?? {}
   const statusTone = mode === "watching" ? "success" : mode === "quiet" ? "info" : "default"
+  const tacticsUrl = props.host?.origin ? new URL(tacticsPath, props.host.origin).href : undefined
 
   let statusMessage = mode ? t(`mode.${mode}.hint`) : t("panel.startPlugin")
   if (matchNeedsConfirmation) {
@@ -150,6 +154,7 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                 {state?.role && <Text>{t("panel.role", { role: state.role })}</Text>}
               </Inline>
               <Inline gap={8} wrap>
+                {tacticsUrl && <FileDownload href={tacticsUrl} label={t("panel.openTacticsBrowser")} tone="default" />}
                 <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
                   {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
                 </Button>

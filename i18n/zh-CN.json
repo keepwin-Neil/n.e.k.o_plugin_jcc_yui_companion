@@ -3,6 +3,7 @@
   "panel.subtitle": "Yui 的陪玩状态、当局速览和主要操作。",
   "panel.waiting": "等待插件启动",
   "panel.companionTitle": "Yui 陪玩控制台",
+  "panel.openTacticsBrowser": "在浏览器打开战术面板",
   "panel.openFocus": "进入专注模式",
   "panel.exitFocus": "退出专注模式",
   "panel.focusDeclined": "没有展开面板。",
