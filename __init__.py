@@ -17,6 +17,7 @@ from plugin.sdk.plugin import (
     ui,
 )
 
+from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
 from .coach import MatchCoach
 from .companion import CompanionSession
 from .desktop_input import GameInputMonitor
@@ -157,6 +158,29 @@ class YuiJccCompanion(NekoPluginBase):
         if not isinstance(query, str) or not query.strip():
             return Err(SdkError("请输入要查的弈子、羁绊、装备或强化名称。"))
         return Ok(await self.tactics.search_catalogue(query, category))
+
+    @ui.action(label=tr("tactics.analyze", default="Catalogue and advice"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_analyze",
+        input_schema={
+            "type": "object",
+            "properties": {
+                key: ADVISOR_PARAMETERS["properties"][key]
+                for key in ("topic", "category", "cost", "kind", "names", "champion", "opponent", "carousel")
+            },
+            "required": ["topic"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_analyze(self, topic: str, **request):
+        result = await self.tactics.analyze({"topic": topic, **request})
+        if result["status"] == "invalid_topic":
+            return Err(SdkError("请选择要看的资料库或建议类型。"))
+        if result["status"] == "match_confirmation":
+            return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
+        return Ok(result)
 
     @ui.action(label=tr("tactics.refreshCatalogue", default="Refresh catalogue"), refresh_context=True)
     @plugin_entry(

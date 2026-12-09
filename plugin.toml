@@ -70,6 +70,9 @@ id = "tactics_search"
 [[plugin.entries]]
 id = "tactics_refresh_catalogue"
 
+[[plugin.entries]]
+id = "tactics_analyze"
+
 [plugin_runtime]
 enabled = true
 auto_start = false

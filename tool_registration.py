@@ -1,9 +1,10 @@
-"""Register the companion's five chat tools with N.E.K.O."""
+"""Register the companion's chat tools with N.E.K.O."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .advisor import TOOL_PARAMETERS as ADVISOR_PARAMETERS
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
 from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
@@ -13,6 +14,7 @@ from .personas import PERSONA_PARAMETER
 from .pool import TOOL_PARAMETERS as POOL_PARAMETERS
 from .reactions import OUTCOME_PARAMETER
 from .tool_copy import (
+    ADVISOR_TOOL_DESCRIPTION,
     AUGMENT_POOL_TOOL_DESCRIPTION,
     COACH_TOOL_DESCRIPTION,
     COMPANION_ACTION_DESCRIPTION,
@@ -36,6 +38,7 @@ KNOWLEDGE_TOOL = "jcc_knowledge"
 COACH_TOOL = "jcc_coach"
 POOL_TOOL = "jcc_pool"
 AUGMENT_POOL_TOOL = "jcc_augment_pool"
+ADVISOR_TOOL = "jcc_advisor"
 
 TOOL_PARAMETERS = {
     "type": "object",
@@ -120,6 +123,17 @@ def register_tools(
         parameters=AUGMENT_POOL_PARAMETERS,
         # Reads and may record this match's panel, so it always answers with the current match.
         handler=live.wrap(AUGMENT_POOL_TOOL, match_coach.augment_pool),
+        timeout=14,
+        role=session.role,
+    )
+    plugin.register_llm_tool(
+        name=ADVISOR_TOOL,
+        description=ADVISOR_TOOL_DESCRIPTION,
+        parameters=ADVISOR_PARAMETERS,
+        # Read-only: it never changes the match, so a slow catalogue can answer with a short holding line.
+        handler=live.wrap(
+            ADVISOR_TOOL, references.advise, budget=READ_ONLY_BUDGET_SECONDS, parameters=ADVISOR_PARAMETERS,
+        ),
         timeout=14,
         role=session.role,
     )

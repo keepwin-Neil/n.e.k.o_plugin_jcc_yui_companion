@@ -24,6 +24,7 @@ def test_registered_tools_match_their_descriptions_and_handler_parameters():
         "jcc_coach": tool_copy.COACH_TOOL_DESCRIPTION,
         "jcc_pool": tool_copy.POOL_TOOL_DESCRIPTION,
         "jcc_augment_pool": tool_copy.AUGMENT_POOL_TOOL_DESCRIPTION,
+        "jcc_advisor": tool_copy.ADVISOR_TOOL_DESCRIPTION,
     }
     assert set(tools) == set(descriptions)
     for name, tool in tools.items():

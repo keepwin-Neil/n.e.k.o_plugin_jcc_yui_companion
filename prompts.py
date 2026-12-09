@@ -139,6 +139,16 @@ CATALOGUE_GUIDE = (
 )
 
 
+ADVISOR_GUIDE = (
+    "按 topic 的结果回答，先说 next，再挑一两条理由。fit、score、popularity 是 0 到 100 的估算分，"
+    "依据见 basis：官网图鉴效果、同版本官网阵容攻略和玩家确认的局面，不是胜率统计，不要说成排名或胜率。"
+    "popularity 只表示官网攻略里出现得多。craft 的 plan 每个散件只用一次，timing 说明马上合还是留给主 C。"
+    "matchup 只依据玩家报的对手棋子，看不到的部分不要补。有 question 时先问玩家。"
+    "stars 只报 levels 里列出的数值，没有的字段说官网没列。carousel 的建议按玩家报的转盘格子，没报格子时只说该找哪些散件。"
+    "library 是清单，语音里挑玩家关心的几条说，不要整段念。stale 为 true 时说明用的是上次的资料。"
+)
+
+
 POOL_GUIDE = (
     "说清牌库总量的依据和版本。catalog_by_cost 是官网图鉴中的弈子种类数，同一弈子的共享底牌张数看 starting_copies。"
     "官网刊载的攻略是该弈子的参考来源。玩家填写的数值只能作估算前提。"

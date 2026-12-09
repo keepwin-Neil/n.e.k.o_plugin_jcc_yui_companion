@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from typing import TYPE_CHECKING
 
+from .advisor import advise as run_advisor
+from .advisor import clean_request as clean_advisor_request
+from .advisor import required_tables, tables_for
 from .augments import existing_skill_crit, resolve_option
 from .catalogue_entries import catalogue_cost, champion_name_and_form, name_key_for
 from .equipment import TABLES as EQUIPMENT_TABLES
@@ -13,6 +17,7 @@ from .knowledge import CATEGORY_RESOURCES, OfficialKnowledge, clean, normalize, 
 from .personas import DEFAULT_PERSONA
 from .pool import catalogue_roster, copy_estimate, holdings, reported_pool
 from .pool import report as pool_report
+from .prompts import ADVISOR_GUIDE
 from .synergies import TABLES as SYNERGY_TABLES
 from .synergies import analyze as analyze_synergies
 from .synergies import member_emblems
@@ -216,3 +221,41 @@ class ReferenceQueries:
             }
         evaluation, rules = analyze_equipment(season, data, facts, request)
         return {**reference, **evaluation}, rules
+
+    async def advise(self, *, topic: str, category: str | None = None, cost: int | None = None,
+                     kind: str | None = None, names: list | None = None, champion: str | None = None,
+                     opponent: list | None = None, carousel: list | None = None, use_match: bool = True, **_):
+        """Chat entry for the shared catalogue and advice; the panel calls advice() with the same request."""
+        request = clean_advisor_request({
+            "topic": topic, "category": category, "cost": cost, "kind": kind, "names": names,
+            "champion": champion, "opponent": opponent, "carousel": carousel,
+        })
+        if not request["topic"]:
+            return {"status": "invalid_topic", "message": "请指定要看的资料库或建议类型。"}
+        facts: dict = {}
+        if use_match is not False:
+            with self.session.lock:
+                if self.session.match_needs_confirmation:
+                    return {"status": "match_confirmation", "message": "请先确认已经开了新一局，还是继续刚才那局。"}
+                facts, _ = self.session.match.view(time.monotonic())
+        result = await self.advice(facts, request)
+        guide = ADVISOR_GUIDE
+        if self.session.persona_id != DEFAULT_PERSONA:
+            guide = self.session.reply_guide() + guide
+        return {**result, "answer_guide": guide}
+
+    async def advice(self, facts: dict, request: dict) -> dict:
+        """Load the tables a topic needs and run it. Results carry season, version, source and check time."""
+        try:
+            async with asyncio.timeout(11):
+                season, data, reference = await self.catalogue.tables(tables_for(request))
+        except TimeoutError:
+            return {"status": "unavailable", "topic": request["topic"], "message": "这次查询官网超时，请稍后再试。"}
+        reference.pop("answer_guide", None)
+        if season is None or any(table not in data for table in required_tables(request)):
+            return {
+                **reference, "status": "unavailable", "topic": request["topic"],
+                "message": reference.get("message") or "暂时读不到本赛季需要的官网资料。",
+            }
+        result = run_advisor(season, data, facts, request)
+        return {**reference, **result, "topic": request["topic"]}

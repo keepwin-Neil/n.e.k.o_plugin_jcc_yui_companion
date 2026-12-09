@@ -47,6 +47,14 @@ KNOWLEDGE_TOOL_DESCRIPTION = (
     "单独查共享牌库用 jcc_pool。追牌中的「还差几张」用 jcc_coach 的 chase_count。"
 )
 
+ADVISOR_TOOL_DESCRIPTION = (
+    "金铲铲之战资料库和配装参谋，面板与聊天共用。topic=library 浏览弈子、羁绊、装备或强化的完整清单。"
+    "craft 按手里散件列出能合什么、合给谁、先合哪件。loadout 给已穿装备打适配分。"
+    "strength 给装备或强化打强度分。augments 看已选强化和候选能不能搭。"
+    "matchup 按玩家报的对手棋子分析伤害类型和针对装备。emblems 看补哪个纹章能开下一档羁绊。"
+    "单个条目的效果用 jcc_knowledge，这轮三选一选哪个用 jcc_coach 的 augment。"
+)
+
 COACH_TOOL_DESCRIPTION = (
     "金铲铲之战对局教练。玩家问这轮该留钱、搜牌、升人口、合装备、改站位、凑羁绊或转阵容时优先调用。"
     "传入本轮玩家确认的字段和所问方向。已确认的追牌目标可跨回合，局势数字按本轮更新。"
