@@ -332,9 +332,12 @@ class MatchCoach:
                 **guide, "status": "unknown", "mode": other_mode,
                 "message": f"还没有核实{other_mode}的强化回合规则。",
             }
+        # Models often send "" for an optional argument they mean to leave out.
         round_ = clean_round(round)
-        if round is not None and round_ is None:
+        if round not in (None, "") and round_ is None:
             return {**guide, "status": "round_required", "question": "你想查哪个回合？可以说 4-2。"}
+        if offer_rarity == "":
+            offer_rarity = None
         if offer_rarity is not None and offer_rarity not in AUGMENT_TIERS:
             return {**guide, "status": "invalid_rarity", "question": "这轮的面板是银色、金色还是棱彩？"}
         queries = clean_options(augments) if isinstance(augments, list) else ()
@@ -381,7 +384,7 @@ class MatchCoach:
         panel = facts.get("augment_options", []) if round_ == current_round else []
         remembered_tier = facts.get("augment_offer_rarity") if round_ == current_round else None
         uses_match_facts = (
-            round is None or bool(panel or observed or augment_history or (remembered_tier and not offer_rarity))
+            not round or bool(panel or observed or augment_history or (remembered_tier and not offer_rarity))
             or bool(remembered_encounter and not supplied_encounter)
         )
         try:

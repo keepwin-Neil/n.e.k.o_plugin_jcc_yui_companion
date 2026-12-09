@@ -413,7 +413,7 @@ class MatchContext:
         for key, value in snapshot.items():
             if key in (
                 "round_corrected", "shop_changed", "equipment_changed", "equipment_updates", "star_updates",
-                "review", "augment_picks", "augment_pick_round", "augment_refreshed",
+                "review", "augment_picks", "augment_pick_round", "augment_refreshed", "augment_pick_replaces",
             ):
                 continue
             if key == "chase":
@@ -451,7 +451,7 @@ class MatchContext:
     def view(self, now: float) -> tuple[dict, dict]:
         self._facts = {
             key: fact for key, fact in self._facts.items()
-            if (lifetime := FACT_TTL[key]) is None or now - fact.observed_at <= lifetime
+            if key in FACT_TTL and ((lifetime := FACT_TTL[key]) is None or now - fact.observed_at <= lifetime)
         }
         self._chase = {
             key: fact for key, fact in self._chase.items()

@@ -200,6 +200,17 @@ Game mouse protection starts with the plugin on Windows. While a verified game b
 - `catalogue.py` 读取和校验官网数据，`catalogue_entries.py` 匹配名称和图鉴条目，`knowledge.py` 负责搜索，`lineups.py` 读取阵容攻略并根据手牌和装备匹配。`reference_queries.py` 供聊天和对局工具查询。
 - `equipment_rules.py` 核对装备适配和合成条件，`equipment.py` 给手头的装备排分配和合成顺序。
 
+## 不装猫娘计划也能跑测试
+
+`tests/conftest.py` 会在找不到猫娘计划的 `plugin.sdk` 时装上一个精简的替身，并把本仓库映射成 `plugin.plugins.jcc_yui_companion`。只装 Python 3.11+ 和 pytest 就能在仓库根目录运行：
+
+```bash
+python -m pip install pytest
+python -m pytest tests
+```
+
+用到 Windows 窗口或进程接口的用例会在其他系统上自动跳过。替身只覆盖插件实际用到的接口，发布前仍以猫娘计划的 `neko-plugin check --release` 为准。
+
 ## 换赛季和版本时怎么维护
 
 1. 从官网索引核对玩法编号、赛季编号和图鉴版本。三项与 `season_rules.py` 的记录均吻合时，插件才使用对应的手工规则和俗称。尚未核对的版本仍可查询官网名称、效果和配方，并按玩家确认的实际强化面板回答。

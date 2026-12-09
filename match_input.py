@@ -241,7 +241,7 @@ def clean_snapshot(value: object) -> dict:
                 name.strip()[:36] for name in value_for_field[:maximum]
                 if isinstance(name, str) and normalize(name.strip()[:36])
             ]
-            cleaned[key] = tuple(names if key in ("items", "components") else dict.fromkeys(names))
+            cleaned[key] = tuple(names if key in INVENTORY_FIELDS else dict.fromkeys(names))
     for key, maximum in MEMBER_LIMITS.items():
         value_for_field = value.get(key)
         if isinstance(value_for_field, list):

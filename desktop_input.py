@@ -257,6 +257,9 @@ class GameInputMonitor:
 
     def start(self):
         if sys.platform == "win32" and not self.session.path_error:
+            if self._thread is not None and self._thread.is_alive():
+                # A thread left over from a slow stop would otherwise resume once the event clears.
+                return
             self._shutdown.clear()
             self._thread = Thread(target=self._watch_game_input, name="jcc-desktop-input", daemon=True)
             self._thread.start()
@@ -265,7 +268,8 @@ class GameInputMonitor:
         self._shutdown.set()
         if self._thread is not None:
             await asyncio.to_thread(self._thread.join, 2.0)
-            self._thread = None
+            if not self._thread.is_alive():
+                self._thread = None
 
     def _watch_game_input(self):
         session = self.session
@@ -308,6 +312,11 @@ class GameInputMonitor:
                 session.input_issue = "failed"
             detail = getattr(error, "winerror", None) or type(error).__name__
             self.logger.warning(f"金铲铲桌宠鼠标穿透不可用（{detail}）")
+        except Exception as error:
+            # Any other failure ends the thread, so the panel must not keep showing protection as active.
+            with session.lock:
+                session.input_issue = "failed"
+            self.logger.warning(f"金铲铲桌宠鼠标穿透意外停止（{type(error).__name__}）")
         finally:
             with session.lock:
                 session.input_game_pid = None
@@ -317,7 +326,8 @@ class GameInputMonitor:
                         guard.restore()
                         break
                     except OSError:
-                        self._shutdown.wait(0.05)
+                        # The shutdown event is usually already set here, so waiting on it would not pause.
+                        time.sleep(0.05)
                 else:
                     with session.lock:
                         session.input_issue = "failed"

@@ -1,0 +1,27 @@
+# Runs the test suite without a N.E.K.O. checkout, using the SDK stand-in in tests/conftest.py.
+name: Standalone tests
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pytest:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install pytest pillow ruff
+      - run: python -m ruff check .
+      - run: python -m pytest tests -q

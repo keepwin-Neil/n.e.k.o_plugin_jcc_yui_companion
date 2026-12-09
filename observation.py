@@ -142,7 +142,12 @@ class BoardObservation:
                     prompt += f"玩家想确认的棋盘问题是「{request.question}」。请先回答这个问题。"
                 else:
                     prompt += "玩家请你看一下这轮，指出画面上最值得关注的一件事。"
-                accepted = self._send_cue(prompt, image=image, automatic=request is None)
+                try:
+                    accepted = self._send_cue(prompt, image=image, automatic=request is None)
+                except Exception as error:
+                    # A refused push is a delivery problem, not a failure to process the frame.
+                    self.host.logger.warning(f"金铲铲看图提交失败（{type(error).__name__}）")
+                    accepted = False
                 if accepted:
                     session.pending_look = None
                     session.last_frame = frame.fingerprint

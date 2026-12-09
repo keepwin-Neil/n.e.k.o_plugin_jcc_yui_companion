@@ -386,7 +386,7 @@ class CompanionSession:
                 }
             if action == "review":
                 match_round = clean_round(round)
-                if round is not None and match_round is None:
+                if round not in (None, "") and match_round is None:
                     return {"status": "invalid_round", "question": "你想回看哪个回合？可以说 4-2。"}
                 topic = review_topic if review_topic in ("augment", "equipment") else ""
                 records = self.match.review.entries(match_round, topic)
@@ -398,6 +398,8 @@ class CompanionSession:
                     "answer_guide": self.reply_guide() + REVIEW_GUIDE,
                 }
             if action in ("finish", "stop"):
+                if outcome == "":
+                    outcome = None
                 if action == "finish" and outcome is not None and outcome not in MATCH_OUTCOMES:
                     return {"status": "invalid_outcome", "message": "结束本局时请选择整局结果，也可以省略结果。"}
                 facts, _ = self.match.view(now)

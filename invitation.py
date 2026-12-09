@@ -123,6 +123,8 @@ class LaunchInvitation:
     card: ChatCard | None = None
     resolution: str = ""
     card_retry_at: float = 0.0
+    # Set while create_card is awaited, so an overlapping check cannot post a second card.
+    card_pending: bool = False
 
 
 async def answer_launch_invitation(session: CompanionSession, token: str, decision: str):
@@ -182,9 +184,11 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
             session.invitation = invitation
             session.handled_launch = invitation.launch
         offer = (
-            invitation if ready and invitation and invitation.card is None
+            invitation if ready and invitation and invitation.card is None and not invitation.card_pending
             and now >= invitation.card_retry_at else None
         )
+        if offer is not None:
+            offer.card_pending = True
 
     if match_changed:
         try:
@@ -209,6 +213,7 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
         return
     with session.lock:
         if offer.resolution:
+            offer.card_pending = False
             return
 
     try:
@@ -222,14 +227,18 @@ async def check_launch_invitation(host: NekoPluginBase, session: CompanionSessio
                 for decision in INVITE_DECISIONS
             },
         )
-    except Exception as error:
-        host.logger.warning(f"金铲铲邀请未提交（{type(error).__name__}）")
+    except BaseException as error:
         with session.lock:
             offer.card_retry_at = time.monotonic() + CARD_RETRY_SECONDS
+            offer.card_pending = False
+        if not isinstance(error, Exception):
+            raise
+        host.logger.warning(f"金铲铲邀请未提交（{type(error).__name__}）")
         return
 
     with session.lock:
         offer.card = card
+        offer.card_pending = False
         if offer.resolution:
             return
         try:

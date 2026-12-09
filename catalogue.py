@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import re
 import time
@@ -46,7 +47,8 @@ def download(url: str) -> str:
             data = response.read(MAX_DOWNLOAD + 1)
     except urllib.error.HTTPError:
         raise
-    except OSError:
+    except (OSError, http.client.HTTPException):
+        # A truncated chunked body raises IncompleteRead, which is not an OSError.
         with opener.open(request, timeout=2.5) as response:
             data = response.read(MAX_DOWNLOAD + 1)
     if len(data) > MAX_DOWNLOAD:
@@ -195,7 +197,7 @@ class OfficialCatalogue:
         for resource in season.urls:
             key = self._table_key(season, resource)
             cached = self._cache.get(key)
-            if cached and now >= cached.expires:
+            if cached and now >= min(entry.expires, cached.expires):
                 issues.append({"resource": resource, "status": "stale", "checked_at": cached.checked_at})
             elif cached is None and key in self._retry_after:
                 issues.append({"resource": resource, "status": "unavailable"})
@@ -235,7 +237,7 @@ class OfficialCatalogue:
                 raise SourceUnavailable("官网资料暂未取得")
             try:
                 payload = await loader(*args)
-            except (OSError, ValueError, SourceUnavailable) as error:
+            except (OSError, ValueError, http.client.HTTPException, SourceUnavailable) as error:
                 self._retry_after[key] = time.monotonic() + RETRY_SECONDS
                 if cached:
                     return cached, True
@@ -246,9 +248,18 @@ class OfficialCatalogue:
                 checked_at=datetime.now(CHINA_TIME).isoformat(timespec="minutes"),
                 revision=next(self._revisions),
             )
+            if key == "season" and cached and cached.payload.version != payload.version:
+                self._forget_tables()
             self._cache[key] = entry
             self._retry_after.pop(key, None)
             return entry, False
+
+    def _forget_tables(self) -> None:
+        # Table keys carry the version, so tables from an earlier patch can never be served again.
+        for key in [key for key in self._cache if key != "season"]:
+            del self._cache[key]
+        for key in [key for key in self._retry_after if key != "season"]:
+            del self._retry_after[key]
 
     async def tables(self, resources: Iterable[str], *, include_revisions: bool = False) -> tuple[Season | None, dict, dict]:
         """Get the requested tables for a single confirmed season version."""
