@@ -50,7 +50,7 @@ def test_new_patch_drops_tables_cached_for_the_previous_version():
         await client._get("season", AsyncMock(return_value=old))
         old_key = client._table_key(old, "chess")
         await client._get(old_key, AsyncMock(return_value={"rows": 1}))
-        client._retry_after[client._table_key(old, "other")] = float("inf")
+        client._retry_after["1:S1:1.0:other:https://example.invalid/other.js"] = float("inf")
         client._cache["season"] = catalogue.CacheEntry(old, 0.0, "", 0)
         await client._get("season", AsyncMock(return_value=new))
         assert set(client._cache) == {"season"}
@@ -111,7 +111,9 @@ def test_augment_pool_treats_empty_round_and_rarity_as_omitted(monkeypatch):
 
     async def check():
         result = await coach.augment_pool(round="", offer_rarity="", use_match=False)
-        assert result["status"] not in ("round_required", "invalid_rarity")
+        # Both arguments count as left out, so the tool asks for the current round instead of rejecting them.
+        assert result["status"] == "round_required"
+        assert result["question"] == "现在是哪个回合？可以说 4-2。"
 
     asyncio.run(check())
 
