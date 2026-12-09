@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from plugin.sdk.plugin import (
     Err,
     NekoPluginBase,
@@ -19,7 +21,8 @@ from .coach import MatchCoach
 from .companion import CompanionSession
 from .desktop_input import GameInputMonitor
 from .equipment import REQUEST_SCHEMA as EQUIPMENT_REQUEST_SCHEMA
-from .game_chat import CHAT_MODE_PARAMETER
+from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
+from .game_profiles import JCC_GAME
 from .invitation import INVITE_ACTION, INVITE_DECISIONS, answer_launch_invitation
 from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
@@ -64,7 +67,24 @@ class YuiJccCompanion(NekoPluginBase):
 
     @timer_interval(id="detect_game_chat", seconds=2)
     async def detect_game_chat(self, **_):
-        await self.session.game_chat.refresh(self.session.role)
+        transition = await self.session.game_chat.refresh(self.session.role)
+        if transition is None:
+            return
+        if transition.entered(JCC_GAME):
+            # Keep a reference so the warm-up is not collected before it finishes.
+            self._warmup = asyncio.ensure_future(self.references.warm())
+        if transition.left(JCC_GAME) and (notice := self.session.pause_for_game_exit()):
+            try:
+                self.push_message(
+                    source=self.plugin_id,
+                    target_lanlan=self.session.role,
+                    visibility=["chat", "hud"],
+                    ai_behavior="blind",
+                    coalesce_key="jcc-game-exit",
+                    parts=[{"type": "text", "text": notice}],
+                )
+            except Exception as error:
+                self.logger.warning(f"金铲铲退出提示未提交（{type(error).__name__}）")
 
     @timer_interval(id="refresh_equipment_catalogue", seconds=15)
     async def refresh_equipment_catalogue(self, **_):
@@ -187,15 +207,15 @@ class YuiJccCompanion(NekoPluginBase):
         id="set_game_chat_mode",
         input_schema={
             "type": "object",
-            "properties": {"game_mode": CHAT_MODE_PARAMETER},
+            "properties": {"game_mode": CHAT_MODE_PARAMETER, "game": CHAT_GAME_PARAMETER},
             "required": ["game_mode"],
             "additionalProperties": False,
         },
         persist=False,
         timeout=6,
     )
-    async def set_game_chat_mode(self, game_mode: str, **_):
-        result = await self.session.change_game_chat_mode(game_mode)
+    async def set_game_chat_mode(self, game_mode: str, game: str = "", **_):
+        result = await self.session.change_game_chat_mode(game_mode, game)
         return Ok(result) if result["status"] == "ok" else Err(SdkError(result["message"]))
 
     @ui.action(label="切换陪玩人设", refresh_context=True)

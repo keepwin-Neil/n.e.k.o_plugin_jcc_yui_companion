@@ -3,6 +3,12 @@ role_name = "YUI"
 persona = "original"
 invite_on_launch = true
 game_chat_mode = "auto"
+game_chat_game = ""
 game_chat_executables = []
+auto_detect_common_games = true
+game_chat_notice = true
+# [[companion.game_profiles]]
+# name = "艾尔登法环"
+# executables = ["eldenring.exe"]
 watch_interval_seconds = 90
 game_executable = ""

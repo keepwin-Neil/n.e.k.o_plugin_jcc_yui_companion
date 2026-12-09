@@ -9,8 +9,12 @@ import pytest
 from plugin.plugins.jcc_yui_companion import YuiJccCompanion, game_chat, game_process
 from plugin.plugins.jcc_yui_companion.capture import RENDERER_EXECUTABLE, normalize_executable, windows_api
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
+from plugin.plugins.jcc_yui_companion.game_profiles import JCC_PROFILE
 from plugin.plugins.jcc_yui_companion.prompts import DAILY_CHAT_GUIDE, GAME_CHAT_GUIDE
 from plugin.sdk.plugin import SdkError
+
+JCC_GUIDE = game_chat.game_guide(JCC_PROFILE)
+ANY_GAME_GUIDE = game_chat.game_guide(game_chat.ANY_GAME)
 
 
 def test_process_detection_ignores_launcher_and_checks_configured_full_paths(monkeypatch):
@@ -39,7 +43,7 @@ def test_process_detection_ignores_launcher_and_checks_configured_full_paths(mon
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Uses the Windows process list and image path API")
 def test_native_process_lookup_checks_name_and_image_path(monkeypatch):
-    monkeypatch.setattr(game_process, "RENDERER_EXECUTABLE", "jcc-unused-test-renderer.exe")
+    monkeypatch.setattr(game_process, "JCC_PROFILE", game_process.GameProfile("jcc", "unused", frozenset({"jcc-unused.exe"})))
     executable = windows_api().process_executable(os.getpid())
     assert executable
     name = ntpath.basename(executable).casefold()
@@ -57,18 +61,40 @@ def game_chat_session(monkeypatch):
     host.config.dump = AsyncMock(return_value={})
     monkeypatch.setattr(game_chat, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(game_chat, "time", SimpleNamespace(monotonic=lambda: clock.now))
-    monkeypatch.setattr(game_chat, "game_process_running", lambda _: clock.running)
+    monkeypatch.setattr(game_chat, "running_game", lambda _: running_result(clock.running))
     return clock, CompanionSession(host)
 
 
+def running_result(running):
+    if running is None:
+        return None, False
+    if running is True:
+        return "jcc", True
+    return (running or None), True
+
+
+def pushed(session, key):
+    return [
+        call.kwargs["parts"][0]["text"] for call in session.host.push_message.call_args_list
+        if call.kwargs["coalesce_key"] == key
+    ]
+
+
 def submitted_guides(session):
-    return [call.kwargs["parts"][0]["text"] for call in session.host.push_message.call_args_list]
+    return pushed(session, "jcc-game-chat")
+
+
+def timer_plugin(session):
+    return SimpleNamespace(
+        session=session, references=SimpleNamespace(warm=AsyncMock()), push_message=Mock(),
+        plugin_id="jcc_yui_companion", logger=Mock(),
+    )
 
 
 def test_timer_follows_process_with_invitations_off_and_recovers_after_a_reconnect(monkeypatch):
     clock, session = game_chat_session(monkeypatch)
     session.invite_on_launch = False
-    plugin = SimpleNamespace(session=session)
+    plugin = timer_plugin(session)
 
     async def poll(now, running):
         clock.now, clock.running = now, running
@@ -87,12 +113,17 @@ def test_timer_follows_process_with_invitations_off_and_recovers_after_a_reconne
         assert not (await poll(28, False))["active"]
 
     asyncio.run(check())
-    assert submitted_guides(session) == [DAILY_CHAT_GUIDE, GAME_CHAT_GUIDE, DAILY_CHAT_GUIDE]
+    assert submitted_guides(session) == [DAILY_CHAT_GUIDE, JCC_GUIDE, DAILY_CHAT_GUIDE]
+    assert pushed(session, "jcc-game-chat-notice") == ["已切到游戏聊天（金铲铲之战）。", "游戏已关闭，回到日常聊天。"]
+    plugin.references.warm.assert_awaited_once()
+    plugin.push_message.assert_not_called()
     assert session.mode == "idle" and session.pending_look is None and not session.vision_acknowledged
     for call in session.host.push_message.call_args_list:
+        if call.kwargs["coalesce_key"] != "jcc-game-chat":
+            assert call.kwargs["ai_behavior"] == "blind" and call.kwargs["visibility"] == ["hud"]
+            continue
         assert call.kwargs["ai_behavior"] == "read"
         assert call.kwargs["visibility"] == [] and call.kwargs["target_lanlan"] == "YUI"
-        assert call.kwargs["coalesce_key"] == "jcc-game-chat"
     session.host.ctx.images.upload.assert_not_called()
 
 
@@ -132,7 +163,10 @@ def test_panel_and_chat_overrides_keep_match_and_watch_state(monkeypatch):
 
     asyncio.run(check())
     assert [call.args[1] for call in session.host.config.set.await_args_list] == ["daily", "auto", "game", "auto"]
-    assert submitted_guides(session) == [GAME_CHAT_GUIDE, DAILY_CHAT_GUIDE, GAME_CHAT_GUIDE, DAILY_CHAT_GUIDE]
+    # Manual game chat keeps going after the game closes, now without naming a game.
+    assert submitted_guides(session) == [JCC_GUIDE, DAILY_CHAT_GUIDE, JCC_GUIDE, ANY_GAME_GUIDE, DAILY_CHAT_GUIDE]
+    # Only the automatic switch shows a notice; the player's own choices do not.
+    assert pushed(session, "jcc-game-chat-notice") == ["已切到游戏聊天（金铲铲之战）。"]
 
 
 def test_config_reload_and_failed_save_preserve_the_selected_mode(monkeypatch):
@@ -151,7 +185,7 @@ def test_config_reload_and_failed_save_preserve_the_selected_mode(monkeypatch):
 
     asyncio.run(check())
     session.host.config.set.assert_awaited_once()
-    assert submitted_guides(session) == [GAME_CHAT_GUIDE]
+    assert submitted_guides(session) == [ANY_GAME_GUIDE]
 
 
 def test_submission_retry_and_shutdown_do_not_start_a_reply(monkeypatch):
@@ -165,7 +199,7 @@ def test_submission_retry_and_shutdown_do_not_start_a_reply(monkeypatch):
         await session.game_chat.refresh(session.role)
         clock.now = 2
         await session.game_chat.refresh(session.role)
-        assert submitted_guides(session) == [GAME_CHAT_GUIDE]
+        assert submitted_guides(session) == [JCC_GUIDE]
         clock.now = game_chat.DELIVERY_RETRY_SECONDS
         await session.game_chat.refresh(session.role)
         session.game_chat.close(session.role)
@@ -173,5 +207,8 @@ def test_submission_retry_and_shutdown_do_not_start_a_reply(monkeypatch):
         session.game_chat.close(session.role)
 
     asyncio.run(check())
-    assert submitted_guides(session) == [GAME_CHAT_GUIDE, GAME_CHAT_GUIDE, DAILY_CHAT_GUIDE]
-    assert all(call.kwargs["ai_behavior"] == "read" for call in session.host.push_message.call_args_list)
+    assert submitted_guides(session) == [JCC_GUIDE, JCC_GUIDE, DAILY_CHAT_GUIDE]
+    assert all(
+        call.kwargs["ai_behavior"] == "read" for call in session.host.push_message.call_args_list
+        if call.kwargs["coalesce_key"] == "jcc-game-chat"
+    )
