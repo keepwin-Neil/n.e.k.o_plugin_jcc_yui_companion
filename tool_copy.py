@@ -9,7 +9,7 @@ COMPANION_ACTION_DESCRIPTION = (
     "finish=玩家明确说打完了或请求赛后复盘，结束本局。stop=结束陪伴。status=查询陪伴状态。"
     "reaction=玩家明确报出单轮或整局胜负，填写 outcome 并回应情绪，继续陪伴。"
     "persona=玩家明确要求切换金铲铲陪玩人设，填写 persona。"
-    "restore_mouse=恢复桌宠的鼠标点按。pass_mouse=让挡住棋盘的桌宠重新放行鼠标。"
+    "restore_mouse=恢复桌宠和聊天浮窗的鼠标点按。pass_mouse=让挡住棋盘的桌宠和聊天浮窗放行鼠标。"
 )
 
 COMPANION_DETAILS_DESCRIPTION = "look 时带上玩家想确认的问题，以及玩家明确说的是谁的棋盘。finish 时可填写玩家说的名次或关键回合。"

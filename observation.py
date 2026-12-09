@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     from .companion import CompanionSession, LookRequest
 
 AUTOMATIC_RETRY_SECONDS = 10
-MOUSE_NOTICE = "金铲铲已接上，鼠标已放行。可以直接在棋盘上拖装备。"
+MOUSE_NOTICE = "金铲铲棋盘已放行鼠标，聊天浮窗会退到游戏后面。切出游戏后恢复点按。"
 
 
 class BoardObservation:

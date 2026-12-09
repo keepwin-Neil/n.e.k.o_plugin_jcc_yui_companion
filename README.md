@@ -154,7 +154,9 @@
 
 主动看图和「边看边聊」都会把游戏截图交给你在猫娘计划中配置的视觉模型。若使用第三方云服务，图片会发送到该服务。插件在内存中处理截图。看图回复会发到 Yui 的聊天，语音播放由当前会话和语音设置决定。
 
-在 Windows 原版猫娘计划里，普通桌宠形态也可以陪玩。开启「边看边聊」后，金铲铲棋盘在前台时，覆盖游戏的桌宠和它的触控层会放行鼠标。「暂停看图」会恢复桌宠的点按，也可以点「恢复桌宠点按」保持看图。安静陪聊时可以手动选「放行游戏鼠标」。切出游戏或结束陪伴后，桌宠恢复点按。按着鼠标拖装备时，插件等松手后再取图。
+在 Windows 原版猫娘计划里，插件启动后默认开启游戏鼠标放行。金铲铲棋盘在前台时，桌宠及其触控层会放行鼠标，盖住棋盘的聊天浮窗会退到游戏后面。切出游戏或结束陪伴后，聊天浮窗恢复置顶和点按。可以在陪伴面板单独切换「放行游戏鼠标」和「恢复桌宠点按」。「边看边聊」和「安静陪聊」都支持放行，暂停看图后也会继续保护棋盘。按着鼠标拖装备时，插件等松手后再取图。
+
+Game mouse protection starts with the plugin on Windows. While a verified game board is in the foreground, the desktop pet passes mouse input through and overlapping N.E.K.O. chat windows move behind the game. Switching away from the game restores chat window interaction. The companion panel includes a manual mouse-protection toggle.
 
 第一次确认鼠标已放行时，插件会往 YUI 聊天发一条文字提示。首次在聊天里请 YUI 单次看图时，会先告知截图去向并等你确认。陪伴面板会显示等待游戏窗口、画面已提交、角色已读取或等待时间较长。角色已读取表示她已经开始处理截图，回复和语音以角色会话为准。
 

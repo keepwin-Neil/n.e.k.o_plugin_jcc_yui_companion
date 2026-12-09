@@ -91,7 +91,7 @@ class CompanionSession:
         self.match_confirmation_round: str | None = None
         self.waiting_for_board = False
         self.reaction: MatchReaction | None = None
-        self.input_enabled = False
+        self.input_enabled = True
         self.input_game_pid: int | None = None
         self.input_issue = ""
         self.input_notice_pids: set[int] = set()
@@ -132,10 +132,12 @@ class CompanionSession:
         return guide
 
     def set_mode(self, mode: str):
-        if mode != "idle":
+        if mode == "idle":
+            self.input_enabled = False
+        else:
             self.mark_launch_handled("陪伴已开启。")
-        if self.mode != mode:
-            self.input_enabled = mode == "watching"
+            if self.mode == "idle":
+                self.input_enabled = True
         self.mode = mode
         self.clear_observation()
         self.last_frame = None
@@ -271,7 +273,6 @@ class CompanionSession:
     def expire_watch(self, now: float):
         if self.mode == "watching" and now >= self.watch_until:
             self.mode = "quiet"
-            self.input_enabled = False
             self.last_frame = None
             if self.screen_observation and not self.screen_observation.requested:
                 self.screen_observation = None
@@ -344,7 +345,7 @@ class CompanionSession:
                     return {"mode": self.mode, "message": "本局记录还在，等棋盘窗口回来就能继续。"}
                 return {"mode": self.mode, "message": "已继续刚才这局，记录还在。"}
             if action in ("restore_mouse", "pass_mouse"):
-                self.input_enabled = action == "pass_mouse" and self.mode != "idle"
+                self.input_enabled = action == "pass_mouse"
                 if self.input_enabled:
                     self.input_notice_pids.clear()
                     self.input_notice_retry_at = 0.0

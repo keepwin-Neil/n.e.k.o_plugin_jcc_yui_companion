@@ -225,20 +225,20 @@ export default function Panel(props: PluginSurfaceProps<CompanionState>) {
                   <ActionButton action={control} values={{ action: "new_match" }} onResult={clearError} onError={showError}>
                     {t("panel.newMatch")}
                   </ActionButton>
-                  {(!state?.mouse_passthrough_issue || state.mouse_assist) && (
-                    <ActionButton
-                      action={control}
-                      values={{ action: state?.mouse_assist ? "restore_mouse" : "pass_mouse" }}
-                      onResult={clearError}
-                      onError={showError}
-                    >
-                      {t(state?.mouse_assist ? "panel.restoreMouse" : "panel.passMouse")}
-                    </ActionButton>
-                  )}
                   <ActionButton action={control} values={{ action: "stop" }} onResult={clearError} onError={showError}>
                     {t("panel.stop")}
                   </ActionButton>
                 </>
+              )}
+              {control && state && (!state.mouse_passthrough_issue || state.mouse_assist) && (
+                <ActionButton
+                  action={control}
+                  values={{ action: state.mouse_assist ? "restore_mouse" : "pass_mouse" }}
+                  onResult={clearError}
+                  onError={showError}
+                >
+                  {t(state.mouse_assist ? "panel.restoreMouse" : "panel.passMouse")}
+                </ActionButton>
               )}
               {control && matchNeedsConfirmation && (
                 <>

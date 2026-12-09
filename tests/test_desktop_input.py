@@ -7,10 +7,14 @@ from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
+from plugin.plugins.jcc_yui_companion import desktop_input
 from plugin.plugins.jcc_yui_companion.capture import Window, windows_api
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession
 from plugin.plugins.jcc_yui_companion.desktop_input import (
+    CHAT_TITLE_SUFFIX,
     MOUSE_PASSTHROUGH,
+    PET_CLASS,
+    PET_TITLE,
     WS_EX_LAYERED,
     WS_EX_TOPMOST,
     DesktopWindows,
@@ -23,6 +27,7 @@ BOARD = Window(1, 11)
 PET = Window(2, 21)
 TOUCH = Window(3, 21)
 UNRELATED = Window(4, 31)
+CHAT = Window(5, 21)
 APP_WINDOW = 0x00040000
 
 
@@ -37,7 +42,7 @@ class Desktop:
         self.styles = {PET: WS_EX_TOPMOST, TOUCH: WS_EX_LAYERED, UNRELATED: APP_WINDOW}
         self.visible = {PET, TOUCH}
 
-    def visible_overlays(self, _board):
+    def visible_overlays(self, _board, _managed=()):
         return self.visible.copy()
 
     def style(self, window):
@@ -46,6 +51,16 @@ class Desktop:
     def set_style(self, window, style):
         self.styles[window] = style
         return True
+
+    def lower_chat(self, window):
+        if window != CHAT:
+            return False
+        self.styles[window] &= ~WS_EX_TOPMOST
+        return True
+
+    def restore_chat(self, window):
+        if window in self.styles:
+            self.styles[window] |= WS_EX_TOPMOST
 
 
 @pytest.mark.parametrize("exit_path", ["switch_window", "end_companion", "shutdown"])
@@ -150,11 +165,148 @@ def test_panel_can_restore_pet_interaction_without_losing_match_or_stopping_watc
         await session.companion(action="pass_mouse")
         assert guard.update(session.input_enabled, 3)
         await session.companion(action="quiet")
-        assert not guard.update(session.input_enabled, 4)
+        assert guard.update(session.input_enabled, 4)
         assert session.mode == "quiet"
+        await session.companion(action="stop")
+        assert not guard.update(session.input_enabled, 5)
         assert desktop.styles[TOUCH] == WS_EX_LAYERED
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("entry", ["start", "watch"])
+def test_companion_entries_enable_mouse_protection_and_keep_manual_override(entry, monkeypatch):
+    session = CompanionSession(Mock())
+    monkeypatch.setattr(session, "_capture_problem", lambda: "")
+
+    async def check():
+        await session.companion(action=entry)
+        assert session.input_enabled
+        await session.companion(action="restore_mouse")
+        assert not session.input_enabled
+        await session.companion(action="quiet" if entry == "watch" else "watch")
+        assert not session.input_enabled
+        await session.companion(action="pass_mouse")
+        assert session.input_enabled
+        session.expire_watch(float("inf"))
+        assert session.input_enabled
+        await session.companion(action="stop")
+        assert not session.input_enabled
+
+    asyncio.run(check())
+
+
+def test_console_overlay_is_discovered_without_a_touch_window():
+    other_chat = Window(6, 31)
+    not_topmost = Window(7, 21)
+    unrelated = Window(8, 21)
+    overlay = DesktopWindows.__new__(DesktopWindows)
+    overlay.capture = SimpleNamespace(
+        title=lambda window: {
+            PET: PET_TITLE,
+            CHAT: "YUI" + CHAT_TITLE_SUFFIX,
+            other_chat: "Other" + CHAT_TITLE_SUFFIX,
+            not_topmost: "Hidden" + CHAT_TITLE_SUFFIX,
+            unrelated: "Other N.E.K.O. window",
+        }[window],
+    )
+    overlay.windows_by_class = lambda name, title=None: (
+        [PET, CHAT, other_chat, not_topmost, unrelated] if name == PET_CLASS else []
+    )
+    overlay.overlaps = lambda window, game: game == BOARD
+    overlay.style = lambda window: 0 if window == not_topmost else WS_EX_TOPMOST
+    overlay.belongs_to_host = lambda window: window != other_chat
+
+    assert overlay.visible_overlays(BOARD) == {PET, CHAT}
+
+
+def test_mouse_passthrough_can_be_enabled_before_starting_companion():
+    session = CompanionSession(Mock())
+    assert session.input_enabled
+
+    async def check():
+        await session.companion(action="restore_mouse")
+        assert not session.input_enabled
+        result = await session.companion(action="pass_mouse")
+        assert result == {"mode": "idle", "mouse_assist": True}
+        await session.companion(action="restore_mouse")
+        assert session.mode == "idle"
+        assert not session.input_enabled
+
+    asyncio.run(check())
+
+
+def test_lowered_chat_stays_behind_board_when_host_reclaims_mouse():
+    desktop = Desktop()
+    desktop.styles[CHAT] = WS_EX_TOPMOST
+    desktop.visible.add(CHAT)
+    guard = GameMousePassthrough(desktop, "")
+    assert guard.update(True, 1)
+    assert not desktop.styles[CHAT] & WS_EX_TOPMOST
+    desktop.styles[CHAT] &= ~MOUSE_PASSTHROUGH
+    assert guard.update(True, 2)
+    assert not desktop.styles[CHAT] & WS_EX_TOPMOST
+    assert guard.overlays[CHAT].lowered
+    assert not guard.update(False, 3)
+    assert desktop.styles[CHAT] == WS_EX_TOPMOST
+    assert guard.overlays == {}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Uses local test windows and native mouse hit testing")
+def test_native_chat_overlay_passes_mouse_to_board_and_restores(monkeypatch):
+    win32gui = pytest.importorskip("win32gui")
+    window_class = win32gui.WNDCLASS()
+    window_class.lpszClassName = "JccMousePassthroughTest"
+    window_class.lpfnWndProc = win32gui.DefWindowProc
+    atom = win32gui.RegisterClass(window_class)
+    handles = []
+    guard = None
+    api = windows_api()
+    foreground_before = api.foreground()
+    try:
+        for title, x in (("Jcc test board", 40), ("Unrelated test overlay", 62), ("YUI" + CHAT_TITLE_SUFFIX, 40)):
+            handle = win32gui.CreateWindowEx(
+                WS_EX_TOPMOST | WS_EX_LAYERED | 0x08000000,
+                atom, title, 0x80000000, x, 40, 18, 18, 0, 0, 0, None,
+            )
+            handles.append(handle)
+            win32gui.SetLayeredWindowAttributes(handle, 0, 255, 2)
+            win32gui.ShowWindow(handle, 4)
+        board, unrelated, chat = (api.window(handle) for handle in handles)
+        assert board and unrelated and chat
+        capture = SimpleNamespace(
+            window=api.window,
+            title=lambda window: "jkchess_hd" if window == board else api.title(window),
+            executable=lambda window: r"C:\Games\jkchess_hd.exe" if window == board else api.executable(window),
+            foreground=lambda: board,
+        )
+        monkeypatch.setattr(desktop_input, "PET_CLASS", window_class.lpszClassName)
+        native = DesktopWindows(capture, Path(api.executable(chat)))
+        assert native.visible_overlays(board) == {chat}
+        before = native.style(chat)
+        unrelated_before = native.style(unrelated)
+        assert win32gui.WindowFromPoint((45, 45)) == chat.handle
+
+        guard = GameMousePassthrough(native, "")
+        assert guard.update(True, 1)
+        assert win32gui.WindowFromPoint((45, 45)) == board.handle
+        assert native.style(unrelated) == unrelated_before
+        assert not native.style(chat) & WS_EX_TOPMOST
+        native.set_style(chat, native.style(chat) & ~MOUSE_PASSTHROUGH)
+        assert win32gui.WindowFromPoint((45, 45)) == board.handle
+        assert guard.update(True, 2)
+        assert chat in guard.overlays
+
+        assert not guard.update(False, 3)
+        assert native.style(chat) == before
+        assert win32gui.WindowFromPoint((45, 45)) == chat.handle
+        assert api.foreground() == foreground_before
+    finally:
+        if guard is not None:
+            guard.restore()
+        for handle in reversed(handles):
+            win32gui.DestroyWindow(handle)
+        win32gui.UnregisterClass(atom, 0)
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Uses a local test window and the Windows style API")
@@ -178,7 +330,7 @@ def test_native_style_restore_touches_only_passthrough_bits():
         assert window is not None
         native = DesktopWindows(api, Path(sys.executable))
         desktop = Desktop()
-        desktop.visible_overlays = lambda _: {window}
+        desktop.visible_overlays = lambda *_: {window}
         desktop.style = native.style
         desktop.set_style = native.set_style
         guard = GameMousePassthrough(desktop, "")

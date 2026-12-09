@@ -1,4 +1,4 @@
-"""Let mouse input reach the game through the original N.E.K.O. pet window."""
+"""Let mouse input reach the game through the N.E.K.O. desktop overlays."""
 
 from __future__ import annotations
 
@@ -6,7 +6,9 @@ import asyncio
 import ctypes
 import sys
 import time
+from collections.abc import Collection
 from ctypes import wintypes
+from dataclasses import dataclass
 from pathlib import Path
 from threading import Event, Thread
 from typing import TYPE_CHECKING
@@ -29,6 +31,9 @@ WS_EX_LAYERED = 0x00080000
 MOUSE_PASSTHROUGH = WS_EX_LAYERED | WS_EX_TRANSPARENT
 ERROR_INVALID_WINDOW_HANDLE = 1400
 INPUT_RETRY_SECONDS = 0.5
+HWND_BOTTOM = 1
+HWND_TOPMOST = -1
+POSITION_WITHOUT_ACTIVATING = 0x0001 | 0x0002 | 0x0010 | 0x0200
 
 
 def desktop_executable(worker: str) -> Path | None:
@@ -66,6 +71,11 @@ class DesktopWindows:
         self.set_window_long = user32.SetWindowLongW
         self.set_window_long.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.LONG]
         self.set_window_long.restype = wintypes.LONG
+        self.set_window_pos = user32.SetWindowPos
+        self.set_window_pos.argtypes = [
+            wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT,
+        ]
+        self.set_window_pos.restype = wintypes.BOOL
 
     def style(self, window: Window) -> int | None:
         if self.capture.window(window.handle) != window:
@@ -99,7 +109,23 @@ class DesktopWindows:
             and max(pet_bounds.top, game_bounds.top) < min(pet_bounds.bottom, game_bounds.bottom)
         )
 
-    def named_windows(self, window_class: str, title: str):
+    def _position(self, window: Window, after: int) -> bool:
+        if self.capture.window(window.handle) != window:
+            return False
+        if not self.set_window_pos(window.handle, after, 0, 0, 0, 0, POSITION_WITHOUT_ACTIVATING):
+            code = ctypes.get_last_error()
+            if code == ERROR_INVALID_WINDOW_HANDLE:
+                return False
+            raise ctypes.WinError(code)
+        return True
+
+    def lower_chat(self, window: Window) -> bool:
+        return self.capture.title(window).endswith(CHAT_TITLE_SUFFIX) and self._position(window, HWND_BOTTOM)
+
+    def restore_chat(self, window: Window):
+        self._position(window, HWND_TOPMOST)
+
+    def windows_by_class(self, window_class: str, title: str | None = None):
         handle = None
         while handle := self.find_window(None, handle, window_class, title):
             if window := self.capture.window(handle):
@@ -109,31 +135,31 @@ class DesktopWindows:
         path = self.capture.executable(window)
         return bool(path and normalize_executable(str(Path(path).resolve())) == self.executable)
 
-    def visible_overlays(self, game: Window) -> set[Window]:
-        owners = set()
-        for pet in self.named_windows(PET_CLASS, PET_TITLE):
-            style = self.style(pet)
-            if self.overlaps(pet, game) and style and style & WS_EX_TOPMOST and self.belongs_to_host(pet):
-                owners.add(pet)
+    def visible_overlays(self, game: Window, managed: Collection[Window] = ()) -> set[Window]:
+        owners: set[Window] = set()
+        for window in self.windows_by_class(PET_CLASS):
+            title = self.capture.title(window)
+            if title != PET_TITLE and not title.endswith(CHAT_TITLE_SUFFIX):
+                continue
+            if not self.overlaps(window, game):
+                continue
+            if ((self.style(window) or 0) & WS_EX_TOPMOST or window in managed) and self.belongs_to_host(window):
+                owners.add(window)
 
         overlays = set(owners)
-        for touch in self.named_windows(TOUCH_CLASS, TOUCH_TITLE):
+        for touch in self.windows_by_class(TOUCH_CLASS, TOUCH_TITLE):
             if not self.overlaps(touch, game):
                 continue
             owner = self.capture.window(self.get_window(touch.handle, GW_OWNER))
-            if owner is None or owner.process_id != touch.process_id:
-                continue
-            if owner not in owners:
-                # The console can have its own invisible hit-testing window.
-                title = self.capture.title(owner)
-                style = self.style(owner)
-                if not (title.endswith(CHAT_TITLE_SUFFIX) and style and style & WS_EX_TOPMOST
-                        and self.overlaps(owner, game) and self.belongs_to_host(owner)):
-                    continue
-                owners.add(owner)
-                overlays.add(owner)
-            overlays.add(touch)
+            if owner is not None and owner in owners and owner.process_id == touch.process_id:
+                overlays.add(touch)
         return overlays
+
+
+@dataclass
+class OverlayStyle:
+    original_passthrough: int | None = None
+    lowered: bool = False
 
 
 class GameMousePassthrough:
@@ -142,7 +168,7 @@ class GameMousePassthrough:
         self.game_executable = game_executable
         self.foreground: Window | None = None
         self.game: Window | None = None
-        self.overlays: dict[Window, int] = {}
+        self.overlays: dict[Window, OverlayStyle] = {}
         self.rescan_at = 0.0
 
     @classmethod
@@ -152,11 +178,13 @@ class GameMousePassthrough:
         return None
 
     def _restore_overlay(self, window: Window):
-        added = self.overlays[window]
-        if added and (style := self.desktop.style(window)) is not None:
-            restored = style & ~added
+        previous = self.overlays[window]
+        if previous.original_passthrough is not None and (style := self.desktop.style(window)) is not None:
+            restored = (style & ~MOUSE_PASSTHROUGH) | previous.original_passthrough
             if restored != style:
                 self.desktop.set_style(window, restored)
+        if previous.lowered:
+            self.desktop.restore_chat(window)
         self.overlays.pop(window)
 
     def restore(self):
@@ -187,11 +215,11 @@ class GameMousePassthrough:
                 self.game = None
                 return False
             self.game = foreground
-            visible = self.desktop.visible_overlays(foreground)
+            visible = self.desktop.visible_overlays(foreground, self.overlays.keys())
             for disappeared in self.overlays.keys() - visible:
                 self._restore_overlay(disappeared)
             for overlay in visible:
-                self.overlays.setdefault(overlay, 0)
+                self.overlays.setdefault(overlay, OverlayStyle())
         if self.game is None or api.foreground() != self.game:
             return False
         protected = bool(self.overlays)
@@ -201,12 +229,22 @@ class GameMousePassthrough:
                 self.overlays.pop(overlay)
                 protected = False
                 continue
+            previous = self.overlays[overlay]
+            if previous.original_passthrough is None:
+                previous.original_passthrough = style & MOUSE_PASSTHROUGH
+            if not previous.lowered or style & WS_EX_TOPMOST:
+                if self.desktop.lower_chat(overlay):
+                    previous.lowered = True
+                    style = self.desktop.style(overlay)
+                    if style is None:
+                        self.overlays.pop(overlay)
+                        protected = False
+                        continue
             added = MOUSE_PASSTHROUGH & ~style
             if added:
                 if not self.desktop.set_style(overlay, style | added):
                     protected = False
                     continue
-                self.overlays[overlay] |= added
         return protected
 
 
