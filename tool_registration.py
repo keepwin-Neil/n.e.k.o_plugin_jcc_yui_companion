@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .augment_pool import TOOL_PARAMETERS as AUGMENT_POOL_PARAMETERS
-from .game_chat import CHAT_MODE_PARAMETER
+from .game_chat import CHAT_GAME_PARAMETER, CHAT_MODE_PARAMETER
 from .knowledge import TOOL_PARAMETERS as KNOWLEDGE_PARAMETERS
+from .live_dialogue import READ_ONLY_BUDGET_SECONDS
 from .match_input import TOOL_PARAMETERS as COACH_PARAMETERS
 from .personas import PERSONA_PARAMETER
 from .pool import TOOL_PARAMETERS as POOL_PARAMETERS
@@ -67,6 +68,7 @@ TOOL_PARAMETERS = {
         },
         "persona": PERSONA_PARAMETER,
         "game_mode": CHAT_MODE_PARAMETER,
+        "game": CHAT_GAME_PARAMETER,
         "outcome": OUTCOME_PARAMETER,
     },
     "required": ["action"],
@@ -77,11 +79,12 @@ TOOL_PARAMETERS = {
 def register_tools(
     plugin: NekoPluginBase, session: CompanionSession, references: ReferenceQueries, match_coach: MatchCoach,
 ):
+    live = session.live
     plugin.register_llm_tool(
         name=TOOL_NAME,
         description=COMPANION_TOOL_DESCRIPTION,
         parameters=TOOL_PARAMETERS,
-        handler=session.companion,
+        handler=live.wrap(TOOL_NAME, session.companion),
         timeout=5,
         role=session.role,
     )
@@ -89,7 +92,9 @@ def register_tools(
         name=KNOWLEDGE_TOOL,
         description=KNOWLEDGE_TOOL_DESCRIPTION,
         parameters=KNOWLEDGE_PARAMETERS,
-        handler=references.knowledge,
+        handler=live.wrap(
+            KNOWLEDGE_TOOL, references.knowledge, budget=READ_ONLY_BUDGET_SECONDS, parameters=KNOWLEDGE_PARAMETERS,
+        ),
         timeout=14,
         role=session.role,
     )
@@ -97,7 +102,7 @@ def register_tools(
         name=COACH_TOOL,
         description=COACH_TOOL_DESCRIPTION,
         parameters=COACH_PARAMETERS,
-        handler=match_coach.coach,
+        handler=live.wrap(COACH_TOOL, match_coach.coach),
         timeout=14,
         role=session.role,
     )
@@ -105,7 +110,7 @@ def register_tools(
         name=POOL_TOOL,
         description=POOL_TOOL_DESCRIPTION,
         parameters=POOL_PARAMETERS,
-        handler=references.pool,
+        handler=live.wrap(POOL_TOOL, references.pool, budget=READ_ONLY_BUDGET_SECONDS, parameters=POOL_PARAMETERS),
         timeout=14,
         role=session.role,
     )
@@ -113,7 +118,8 @@ def register_tools(
         name=AUGMENT_POOL_TOOL,
         description=AUGMENT_POOL_TOOL_DESCRIPTION,
         parameters=AUGMENT_POOL_PARAMETERS,
-        handler=match_coach.augment_pool,
+        # Reads and may record this match's panel, so it always answers with the current match.
+        handler=live.wrap(AUGMENT_POOL_TOOL, match_coach.augment_pool),
         timeout=14,
         role=session.role,
     )

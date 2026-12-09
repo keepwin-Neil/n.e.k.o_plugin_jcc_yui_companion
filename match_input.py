@@ -23,7 +23,8 @@ NUMBERS = {
     "level": (1, 20, "当前人口等级"),
     "level_up_cost": (1, 999, "从现在升到下一级还需要的金币"),
     "last_loss_damage": (1, 999, "玩家确认上一场玩家对战实际掉了多少血"),
-    "loss_streak": (0, 30, "当前连败场数"),
+    "loss_streak": (0, 30, "当前连败场数。看图时读金币旁连败图标上的数字，看不清就省略。"),
+    "win_streak": (0, 30, "当前连胜场数。看图时读金币旁连胜火焰上的数字，看不清就省略。"),
     "open_slots": (0, 12, "玩家确认的空余上场位置，满员填 0，未知就省略"),
 }
 LISTS = {
@@ -234,6 +235,14 @@ def clean_snapshot(value: object) -> dict:
         value_for_field = value.get(key)
         if type(value_for_field) is int and low <= value_for_field <= high:
             cleaned[key] = value_for_field
+    # A win streak and a loss streak cannot both run; the newer reading replaces the other.
+    if cleaned.get("win_streak") and cleaned.get("loss_streak"):
+        cleaned.pop("win_streak")
+        cleaned.pop("loss_streak")
+    elif cleaned.get("win_streak"):
+        cleaned["loss_streak"] = 0
+    elif cleaned.get("loss_streak"):
+        cleaned["win_streak"] = 0
     for key, (maximum, _) in LISTS.items():
         value_for_field = value.get(key)
         if isinstance(value_for_field, list):

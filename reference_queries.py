@@ -26,6 +26,14 @@ class ReferenceQueries:
         self.session = session
         self.catalogue = OfficialKnowledge()
 
+    async def warm(self) -> None:
+        """Fetch the tables live questions use most, so the first answer does not wait on the site."""
+        try:
+            async with asyncio.timeout(30):
+                await self.catalogue.tables((*EQUIPMENT_TABLES, "traiturl", "hexurl"))
+        except Exception as error:
+            self.session.host.logger.info(f"金铲铲资料预取未完成（{type(error).__name__}）")
+
     async def knowledge(self, *, category: str = "auto", names: list[str] | None = None,
                         stars: int | None = None, tier: int | None = None, **_):
         if not isinstance(category, str) or category not in ("auto", "season", *CATEGORY_RESOURCES):

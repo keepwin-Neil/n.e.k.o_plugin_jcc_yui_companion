@@ -104,6 +104,11 @@ class BoardObservation:
                 return
             if request is None and (session.mode != "watching" or now < session.next_watch):
                 return
+            if request is None and session.live.player_recently_spoke(now):
+                # Let Yui finish answering the player before an automatic comment starts a new turn.
+                session.live.note_deferred()
+                session.next_watch = now + AUTOMATIC_RETRY_SECONDS
+                return
             revision = session.watch_revision
             session.capturing = True
 

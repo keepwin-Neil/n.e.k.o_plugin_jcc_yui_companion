@@ -8,7 +8,8 @@ import os
 from ctypes import wintypes
 from functools import cache
 
-from .capture import RENDERER_EXECUTABLE, normalize_executable, windows_api
+from .capture import normalize_executable, windows_api
+from .game_profiles import JCC_PROFILE, GameProfile
 
 
 class ProcessEntry(ctypes.Structure):
@@ -74,16 +75,40 @@ def configured_game_paths(value: object) -> frozenset[str]:
     return frozenset(paths)
 
 
-def game_process_running(extra_paths: frozenset[str]) -> bool | None:
-    names = {ntpath.basename(path) for path in extra_paths} | {RENDERER_EXECUTABLE}
+def running_game(profiles: tuple[GameProfile, ...]) -> tuple[str | None, bool]:
+    """Return the first running game in profile order and whether the answer is certain.
+
+    ``(None, False)`` means a candidate process exists but its image path could not be read.
+    """
+    names = set()
+    for profile in profiles:
+        names |= profile.executables
+        names |= {ntpath.basename(path) for path in profile.paths}
+    if not names:
+        return None, True
     processes = windows_processes().matching(names)
-    if RENDERER_EXECUTABLE in processes.values():
-        return True
+    running_names = set(processes.values())
+    image_paths: dict[int, str] = {}
     uncertain = False
-    for pid in processes:
-        path = windows_api().process_executable(pid)
-        if not path:
-            uncertain = True
-        elif normalize_executable(path) in extra_paths:
-            return True
-    return None if uncertain else False
+    for profile in profiles:
+        if profile.executables & running_names:
+            return profile.id, True
+        wanted = {ntpath.basename(path) for path in profile.paths}
+        for pid, name in processes.items():
+            if name not in wanted:
+                continue
+            if pid not in image_paths:
+                image_paths[pid] = windows_api().process_executable(pid) or ""
+            if not image_paths[pid]:
+                uncertain = True
+            elif normalize_executable(image_paths[pid]) in profile.paths:
+                return profile.id, True
+    return None, not uncertain
+
+
+def game_process_running(extra_paths: frozenset[str]) -> bool | None:
+    profiles = (JCC_PROFILE, GameProfile("paths", "", paths=frozenset(extra_paths)))
+    game, certain = running_game(profiles)
+    if game:
+        return True
+    return False if certain else None
