@@ -64,6 +64,30 @@ def test_tactics_reuses_confirmed_facts_and_clears_outdated_recommendations():
     asyncio.run(check())
 
 
+def test_reporting_a_result_submits_a_response_request_without_claiming_playback():
+    host = Mock()
+    host.push_message.return_value = {"submitted": True}
+    session = CompanionSession(host)
+    tactics = TacticsPanel(session, Mock())
+    plugin = SimpleNamespace(session=session, tactics=tactics)
+
+    async def check():
+        await session.companion(action="start")
+        result = await YuiJccCompanion.tactics_reaction(plugin, outcome="match_win")
+
+        response = result.unwrap()
+        assert response["response_submitted"] is True
+        assert "voice_played" not in response
+        state = tactics.state()
+        assert state["reaction_delivery"]["submitted"] is True
+        notice = host.push_message.call_args.kwargs
+        assert notice["ai_behavior"] == "respond"
+        assert notice["target_lanlan"] == "YUI"
+        assert "赢得了整局" in notice["parts"][0]["text"]
+
+    asyncio.run(check())
+
+
 def test_equipment_panel_checks_the_reported_carry_slots_and_unknown_comparison_items():
     session = CompanionSession(Mock())
     references = ReferenceQueries(session)

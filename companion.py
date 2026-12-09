@@ -405,6 +405,7 @@ class CompanionSession:
                 return {"mode": self.mode, "message": "金铲铲陪伴已结束。"}
             if action == "status":
                 pending = self.pending_look if self.pending_look and now < self.pending_look.expires_at else None
+                match_facts, _ = self.match.view(now)
                 if self.look_result == LookStatus.SENT and now >= self.look_ack_deadline:
                     self.look_result = LookStatus.ACK_TIMEOUT
                 result = {
@@ -424,6 +425,13 @@ class CompanionSession:
                     "match_confirmation_round": self.match_confirmation_round,
                     "waiting_for_board": self.waiting_for_board,
                     "mouse_assist": self.input_enabled,
+                    "game_detected": self.launch.is_open,
+                    "board_window_available": self.launch.board_pid is not None,
+                    "match_facts": {
+                        key: match_facts[key]
+                        for key in ("round", "health", "gold", "level")
+                        if key in match_facts and not self.match_needs_confirmation
+                    },
                 }
                 invitation = self.invitation
                 if (

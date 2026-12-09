@@ -1,4 +1,4 @@
-import { ActionButton, Alert, Card, Heading, Inline, Page, RefreshButton, Stack, StatusBadge, Text, useEffect, useState } from "@neko/plugin-ui"
+import { ActionButton, Alert, Button, Card, Heading, Inline, Page, RefreshButton, Stack, StatusBadge, Text, useEffect, useState } from "@neko/plugin-ui"
 import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
 const metrics = ["round", "health", "gold", "level"] as const
@@ -6,6 +6,7 @@ const outcomes = ["battle_win", "battle_loss", "match_win", "match_loss"] as con
 
 type Metric = typeof metrics[number]
 type Outcome = typeof outcomes[number]
+type DisplayMode = "normal" | "focus" | "fullscreen"
 type Lineup = {
   name: string
   lineup_id: string
@@ -43,6 +44,7 @@ type TacticsState = {
   lineups?: LineupResult
   equipment?: EquipmentResult
   reaction?: { outcome: Outcome; persona: string; round?: string }
+  reaction_delivery?: { outcome: Outcome; persona: string; round?: string; submitted: boolean } | null
 }
 type Translate = PluginSurfaceProps<TacticsState>["t"]
 type EquipmentChoice = {
@@ -184,7 +186,7 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
   )
 }
 
-function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate }) {
+function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate; key?: string }) {
   const fit = lineup.fit
   const matchedCarry = [fit?.carry_form, fit?.carry].filter(Boolean).join(" ")
   return (
@@ -226,7 +228,7 @@ function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate }) {
 export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   const { actions, state, t } = props
   const [error, setError] = useState("")
-  const [submitted, setSubmitted] = useState(false)
+  const [displayMode, setDisplayMode] = useState<DisplayMode>("normal")
   const findLineups = actions.find(({ id }) => id === "tactics_lineups")
   const loadEquipment = actions.find(({ id }) => id === "tactics_equipment")
   const reportOutcome = actions.find(({ id }) => id === "tactics_reaction")
@@ -238,9 +240,31 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   const visibleMetrics = metrics.filter((key) => state?.facts?.[key] != null)
   const lineups = state?.lineups
   const reaction = state?.reaction
+  const reactionDelivery = state?.reaction_delivery
   const checkingMatch = state?.match_needs_confirmation === true
+  const reactionWasSubmitted = Boolean(
+    reactionDelivery?.submitted
+    && reactionDelivery.outcome === reaction?.outcome
+    && reactionDelivery.persona === reaction?.persona
+    && reactionDelivery.round === reaction?.round,
+  )
 
-  useEffect(() => setSubmitted(false), [reaction?.outcome, reaction?.persona, reaction?.round])
+  useEffect(() => {
+    let mounted = true
+    let unsubscribe = () => {}
+    props.api.display.getState()
+      .then((display) => {
+        if (mounted) setDisplayMode(display.mode)
+      })
+      .catch(() => {})
+    unsubscribe = props.api.display.onStateChange((display) => {
+      if (mounted) setDisplayMode(display.mode)
+    })
+    return () => {
+      mounted = false
+      unsubscribe()
+    }
+  }, [props.api])
 
   useEffect(() => {
     if (!enabled) return
@@ -259,17 +283,37 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
     return () => clearInterval(timer)
   }, [enabled, props.api])
 
+  async function toggleFocusMode() {
+    setError("")
+    try {
+      const result = displayMode === "normal"
+        ? await props.api.display.requestMode("focus")
+        : await props.api.display.exit()
+      setDisplayMode(result.state.mode)
+      if (result.status !== "applied") {
+        setError(t(`panel.focusResult.${result.status}`, { defaultValue: t("panel.focusFailed") }))
+      }
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : String(problem))
+    }
+  }
+
   return (
-    <Page title={t("tactics.title")}>
+    <Page title={t("tactics.title")} subtitle={t("tactics.subtitle")}>
       <Stack gap={16}>
         {!enabled && <Alert tone="warning" message={t("panel.startPlugin")} />}
         {checkingMatch && <Alert tone="info" message={t("tactics.confirmMatch")} />}
         {enabled && (
           <Card>
             <Stack gap={10}>
-              <Inline gap={10} wrap align="center">
+              <Inline gap={10} wrap align="center" justify="space-between">
                 <Heading>{t("tactics.match")}</Heading>
-                <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
+                <Inline gap={8} wrap>
+                  <Button tone={displayMode !== "normal" ? "success" : "default"} onClick={toggleFocusMode}>
+                    {t(displayMode === "normal" ? "panel.openFocus" : "panel.exitFocus")}
+                  </Button>
+                  <RefreshButton label={t("panel.refresh")} onRefresh={clearError} onError={showError} />
+                </Inline>
               </Inline>
               {visibleMetrics.length ? (
                 <Inline gap={8} wrap>
@@ -336,7 +380,7 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
                     action={reportOutcome}
                     values={{ outcome }}
                     tone={reaction?.outcome === outcome ? "primary" : "default"}
-                    onResult={() => { clearError(); setSubmitted(false) }}
+                    onResult={clearError}
                     onError={showError}
                   >
                     {t(`tactics.outcome.${outcome}`)}
@@ -345,22 +389,21 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
               </Inline>
               {reaction && (
                 <>
-                  <Text>{t(`tactics.reaction.${reaction.persona}.${reaction.outcome}`, {
-                    role,
-                    defaultValue: t(`tactics.reaction.original.${reaction.outcome}`, { role }),
-                  })}</Text>
                   {reaction.round && <Text>{t("tactics.reactionRound", { round: reaction.round })}</Text>}
+                  <Text>{t(
+                    reactionWasSubmitted ? "tactics.responseSubmitted" : "tactics.responseNotSubmitted",
+                    { role },
+                  )}</Text>
                   {askReaction && (
                     <Inline gap={8} align="center" wrap>
                       <ActionButton
                         action={askReaction}
                         values={{}}
-                        onResult={() => { clearError(); setSubmitted(true) }}
+                        onResult={() => { clearError(); void props.api.refresh() }}
                         onError={showError}
                       >
-                        {t("tactics.askRole", { role })}
+                        {t("tactics.askAgain", { role })}
                       </ActionButton>
-                      {submitted && <Text>{t("tactics.sent", { role })}</Text>}
                     </Inline>
                   )}
                 </>

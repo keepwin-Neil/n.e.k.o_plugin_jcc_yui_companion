@@ -1,6 +1,6 @@
 [project]
 name = "jcc-yui-companion"
-version = "0.9.44"
+version = "0.9.45"
 description = "A N.E.K.O. companion plugin for the Windows PC version of 金铲铲之战."
 readme = "README.md"
 license = "Apache-2.0"

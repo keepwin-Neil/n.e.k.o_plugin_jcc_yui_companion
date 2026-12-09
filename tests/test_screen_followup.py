@@ -2,7 +2,7 @@ import asyncio
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from plugin.plugins.jcc_yui_companion import coach
+from plugin.plugins.jcc_yui_companion import coach, companion
 from plugin.plugins.jcc_yui_companion.companion import CompanionSession, ScreenObservation
 from plugin.plugins.jcc_yui_companion.look_feedback import LookStatus
 from plugin.plugins.jcc_yui_companion.screen_context import SCREEN_OBSERVATION_SECONDS
@@ -19,6 +19,7 @@ OPPONENT_BOARD = {
 def setup_screen(monkeypatch):
     clock = SimpleNamespace(now=100.0)
     monkeypatch.setattr(coach, "time", SimpleNamespace(monotonic=lambda: clock.now))
+    monkeypatch.setattr(companion, "time", SimpleNamespace(monotonic=lambda: clock.now))
     session = CompanionSession(Mock())
     refs = Mock()
     refs.catalogue.cached_season.return_value = None

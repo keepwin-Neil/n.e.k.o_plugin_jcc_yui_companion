@@ -126,9 +126,12 @@ class YuiJccCompanion(NekoPluginBase):
     )
     async def tactics_reaction(self, outcome: str, **_):
         result = await self.session.companion(action="reaction", outcome=outcome)
-        return Ok({"reaction": result["reaction"]}) if result["status"] == "ok" else Err(SdkError(result["message"]))
+        if result["status"] != "ok":
+            return Err(SdkError(result["message"]))
+        submitted = self.tactics.ask_for_reaction()
+        return Ok({"reaction": result["reaction"], "response_submitted": submitted})
 
-    @ui.action(label=tr("tactics.ask", default="Ask the companion to react"))
+    @ui.action(label=tr("tactics.ask", default="Ask the companion to react"), refresh_context=True)
     @plugin_entry(id="tactics_ask_reaction", input_schema={"type": "object", "additionalProperties": False}, persist=False, timeout=5)
     async def tactics_ask_reaction(self, **_):
         if not self.tactics.ask_for_reaction():

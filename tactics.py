@@ -48,6 +48,7 @@ class TacticsPanel:
         self._query_number = 0
         self._equip_query_number = 0
         self._equipment_loading = False
+        self._reaction_delivery: dict | None = None
 
     def _equipment_for_match(self, facts: dict) -> EquipmentView | None:
         view = self._equipment
@@ -101,6 +102,17 @@ class TacticsPanel:
                 "lineups": lineup,
                 "equipment": self._equipment_state(facts),
                 "reaction": session.reaction.view() if session.reaction and not checking_match else None,
+                "reaction_delivery": (
+                    dict(self._reaction_delivery)
+                    if session.reaction
+                    and not checking_match
+                    and self._reaction_delivery
+                    and all(
+                        self._reaction_delivery.get(key) == value
+                        for key, value in session.reaction.view().items()
+                    )
+                    else None
+                ),
             }
 
     async def load_lineups(self, mode: str) -> dict:
@@ -218,9 +230,19 @@ class TacticsPanel:
                     visibility=[],
                     ai_behavior="respond",
                     parts=[{"type": "text", "text": guide + message}],
+                    priority=5,
                     coalesce_key="jcc-tactics-reaction",
                 )
             except Exception as error:
                 host.logger.warning(f"金铲铲胜负回应未提交（{type(error).__name__}）")
+                self._reaction_delivery = {
+                    **reaction.view(),
+                    "submitted": False,
+                }
                 return False
-            return result.get("submitted") is True
+            submitted = result.get("submitted") is True
+            self._reaction_delivery = {
+                **reaction.view(),
+                "submitted": submitted,
+            }
+            return submitted
