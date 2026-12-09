@@ -3,6 +3,7 @@ import type { PluginSurfaceProps } from "@neko/plugin-ui"
 
 const metrics = ["round", "health", "gold", "level"] as const
 const outcomes = ["battle_win", "battle_loss", "match_win", "match_loss"] as const
+const searchCategories = ["auto", "hero", "trait", "equipment", "augment"] as const
 
 type Metric = typeof metrics[number]
 type Outcome = typeof outcomes[number]
@@ -45,8 +46,46 @@ type TacticsState = {
   equipment?: EquipmentResult
   reaction?: { outcome: Outcome; persona: string; round?: string }
   reaction_delivery?: { outcome: Outcome; persona: string; round?: string; submitted: boolean } | null
+  search?: SearchResult | null
+  catalogue?: CatalogueStatus
+  catalogue_refresh?: { status: "refreshing" | "current" | "stale" | "unavailable"; version?: string } | null
 }
 type Translate = PluginSurfaceProps<TacticsState>["t"]
+type SearchCategory = typeof searchCategories[number]
+type SearchEntry = {
+  type: string
+  name: string
+  cost?: number | string
+  traits?: string[]
+  ability?: string
+  effect?: string
+  stats?: string
+  equipment_type?: string
+  recipe?: string[]
+  rarity?: string
+  thresholds?: string
+  tier_effects?: { tier: number; effect: string }[]
+  reference_url?: string
+}
+type SearchResult = {
+  query: string
+  category: SearchCategory
+  status?: string
+  message?: string
+  season?: string
+  version?: string
+  version_checked_at?: string
+  stale?: boolean
+  entries: SearchEntry[]
+  unavailable_categories?: string[]
+}
+type CatalogueStatus = {
+  season: string
+  version: string
+  checked_at: string
+  stale: boolean
+  issues: { resource: string; status: string }[]
+} | null
 type EquipmentChoice = {
   item: string
   champion: string
@@ -98,10 +137,6 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
   const plan = result?.actions ?? []
   const comparisons = result?.comparisons ?? []
   const choices = comparisons.length ? comparisons : plan
-  const fieldStyle = {
-    display: "block", width: "100%", padding: "6px 8px", borderRadius: 6,
-    border: "1px solid currentColor", background: "transparent", color: "inherit",
-  }
   return (
     <Card>
       <Stack gap={10}>
@@ -186,6 +221,125 @@ function EquipmentCard({ action, result, t, onResult, onError }: {
   )
 }
 
+const fieldStyle = {
+  display: "block", width: "100%", padding: "6px 8px", borderRadius: 6,
+  border: "1px solid currentColor", background: "transparent", color: "inherit",
+}
+
+function SearchEntryCard({ entry, t }: { entry: SearchEntry; t: Translate; key?: string }) {
+  return (
+    <Card>
+      <Stack gap={6}>
+        <Inline gap={8} wrap align="center">
+          <Heading>{entry.name}</Heading>
+          <StatusBadge tone="default">{entry.type}</StatusBadge>
+          {entry.cost != null && <StatusBadge tone="default">{t("tactics.entryCost", { value: entry.cost })}</StatusBadge>}
+          {entry.rarity && <StatusBadge tone="default">{t("tactics.entryRarity", { value: entry.rarity })}</StatusBadge>}
+        </Inline>
+        {!!entry.traits?.length && <Text>{t("tactics.entryTraits", { value: entry.traits.join(" · ") })}</Text>}
+        {entry.ability && <Text>{t("tactics.entryAbility", { value: entry.ability })}</Text>}
+        {!!entry.recipe?.length && <Text>{t("tactics.entryRecipe", { value: entry.recipe.join(" + ") })}</Text>}
+        {entry.stats && <Text>{entry.stats}</Text>}
+        {entry.thresholds && <Text>{t("tactics.entryThresholds", { value: entry.thresholds })}</Text>}
+        {entry.tier_effects?.length
+          ? entry.tier_effects.map(({ tier, effect }) => (
+            <Text key={tier}>{t("tactics.entryTier", { tier, effect })}</Text>
+          ))
+          : entry.effect && <Text>{entry.effect}</Text>}
+        {entry.reference_url && <Text>{entry.reference_url}</Text>}
+      </Stack>
+    </Card>
+  )
+}
+
+function SearchCard({ action, result, role, t, onResult, onError }: {
+  action: EquipmentAction
+  result?: SearchResult | null
+  role: string
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
+  const [query, setQuery] = useState("")
+  const [category, setCategory] = useState<SearchCategory>("auto")
+  const trimmed = query.trim()
+  return (
+    <Card>
+      <Stack gap={10}>
+        <Heading>{t("tactics.search")}</Heading>
+        <Text>{t("tactics.searchHint", { role })}</Text>
+        <Inline gap={12} wrap align="end">
+          <label>
+            {t("tactics.searchQuery")}
+            <input value={query} onChange={(event) => setQuery(event.currentTarget.value)} maxLength={60} style={fieldStyle} />
+          </label>
+          <label>
+            {t("tactics.searchCategory")}
+            <select value={category} onChange={(event) => setCategory(event.currentTarget.value as SearchCategory)} style={fieldStyle}>
+              {searchCategories.map((option) => (
+                <option key={option} value={option}>{t(`tactics.searchCategoryOption.${option}`)}</option>
+              ))}
+            </select>
+          </label>
+          <ActionButton action={action} values={{ query: trimmed, category }} tone="primary" onResult={onResult} onError={onError}>
+            {t("tactics.searchRun")}
+          </ActionButton>
+        </Inline>
+        {result && (
+          <>
+            {result.season && (
+              <Text>{t("tactics.searchSource", {
+                season: result.season, version: result.version ?? "", checked: result.version_checked_at ?? "",
+              })}</Text>
+            )}
+            {result.stale && <Alert tone="warning" message={t("tactics.searchCache")} />}
+            {!!result.unavailable_categories?.length && (
+              <Text>{t("tactics.searchMissing", { categories: result.unavailable_categories.join(" · ") })}</Text>
+            )}
+            {result.entries.length
+              ? result.entries.map((entry, index) => <SearchEntryCard key={`${entry.type}-${entry.name}-${index}`} entry={entry} t={t} />)
+              : result.status && result.status !== "ok" && (
+                <Text>{t(`tactics.searchStatus.${result.status}`, { query: result.query, defaultValue: result.message ?? "" })}</Text>
+              )}
+          </>
+        )}
+      </Stack>
+    </Card>
+  )
+}
+
+function CatalogueCard({ action, status, refresh, t, onResult, onError }: {
+  action?: EquipmentAction
+  status?: CatalogueStatus
+  refresh?: TacticsState["catalogue_refresh"]
+  t: Translate
+  onResult: () => void
+  onError: (problem: Error) => void
+}) {
+  return (
+    <Card>
+      <Stack gap={8}>
+        <Inline gap={10} wrap align="center" justify="space-between">
+          <Heading>{t("tactics.catalogue")}</Heading>
+          {action && (
+            <ActionButton action={action} values={{}} onResult={onResult} onError={onError}>
+              {t("tactics.refreshCatalogue")}
+            </ActionButton>
+          )}
+        </Inline>
+        {status
+          ? <Text>{t("tactics.catalogueStatus", { season: status.season, version: status.version, checked: status.checked_at })}</Text>
+          : <Text>{t("tactics.catalogueChecking")}</Text>}
+        {status?.stale && <Alert tone="warning" message={t("tactics.catalogueStale")} />}
+        {!!status?.issues?.length && (
+          <Text>{t("tactics.catalogueIssues", { resources: status.issues.map(({ resource }) => resource).join(" · ") })}</Text>
+        )}
+        {refresh && <Text>{t(`tactics.catalogueRefresh.${refresh.status}`)}</Text>}
+      </Stack>
+    </Card>
+  )
+}
+
 function LineupCard({ lineup, t }: { lineup: Lineup; t: Translate; key?: string }) {
   const fit = lineup.fit
   const matchedCarry = [fit?.carry_form, fit?.carry].filter(Boolean).join(" ")
@@ -233,6 +387,8 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
   const loadEquipment = actions.find(({ id }) => id === "tactics_equipment")
   const reportOutcome = actions.find(({ id }) => id === "tactics_reaction")
   const askReaction = actions.find(({ id }) => id === "tactics_ask_reaction")
+  const searchCatalogue = actions.find(({ id }) => id === "tactics_search")
+  const refreshCatalogue = actions.find(({ id }) => id === "tactics_refresh_catalogue")
   const enabled = Boolean(findLineups)
   const role = state?.role ?? "YUI"
   const showError = (problem: Error) => setError(problem.message || t("panel.actionFailed"))
@@ -366,6 +522,9 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
             </Stack>
           </Card>
         )}
+        {searchCatalogue && (
+          <SearchCard action={searchCatalogue} result={state?.search} role={role} t={t} onResult={clearError} onError={showError} />
+        )}
         {loadEquipment && !checkingMatch && (
           <EquipmentCard action={loadEquipment} result={state?.equipment} t={t} onResult={clearError} onError={showError} />
         )}
@@ -410,6 +569,16 @@ export default function Tactics(props: PluginSurfaceProps<TacticsState>) {
               )}
             </Stack>
           </Card>
+        )}
+        {enabled && (
+          <CatalogueCard
+            action={refreshCatalogue}
+            status={state?.catalogue}
+            refresh={state?.catalogue_refresh}
+            t={t}
+            onResult={clearError}
+            onError={showError}
+          />
         )}
         {error && <Alert tone="danger" message={error} />}
       </Stack>

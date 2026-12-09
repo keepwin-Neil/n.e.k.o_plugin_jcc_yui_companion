@@ -19,6 +19,10 @@ LINEUP_MODES = ("fit", "browse")
 LINEUP_FACTS = ("board", "bench", "units", "pairs", "items", "components", "targets", "carry_items")
 EQUIPMENT_INPUTS = ("board", "bench", "units", "items", "components", "targets", "carry_items", "augment_picks")
 EQUIPMENT_RESULT_FIELDS = ("status", "version", "stale", "actions", "comparisons", "builds", "unmatched_items")
+SEARCH_CATEGORIES = ("auto", "hero", "trait", "equipment", "augment")
+SEARCH_RESULT_FIELDS = ("status", "message", "season", "version", "version_checked_at", "source_url", "stale")
+SEARCH_ENTRY_LIMIT = 6
+REFRESH_RESOURCES = ("herourl", "raceurl", "joburl", "traiturl", "equipurl", "hexurl")
 
 
 def lineup_facts(facts: dict) -> dict:
@@ -49,6 +53,9 @@ class TacticsPanel:
         self._equip_query_number = 0
         self._equipment_loading = False
         self._reaction_delivery: dict | None = None
+        self.search: dict | None = None
+        self._search_number = 0
+        self.catalogue_refresh: dict | None = None
 
     def _equipment_for_match(self, facts: dict) -> EquipmentView | None:
         view = self._equipment
@@ -101,6 +108,9 @@ class TacticsPanel:
                 "advice": latest.get("advice", [])[-3:],
                 "lineups": lineup,
                 "equipment": self._equipment_state(facts),
+                "search": self.search,
+                "catalogue": self.references.catalogue.season_status(),
+                "catalogue_refresh": self.catalogue_refresh,
                 "reaction": session.reaction.view() if session.reaction and not checking_match else None,
                 "reaction_delivery": (
                     dict(self._reaction_delivery)
@@ -195,6 +205,59 @@ class TacticsPanel:
             revision = result.get("table_revisions", {}).get("equipurl")
             self._equipment = EquipmentView(equipment, request, generation, inputs, revision)
         return {"status": equipment.get("status", "ok")}
+
+    async def search_catalogue(self, query: str, category: str = "auto") -> dict:
+        """Search the official catalogue through the same lookup the chat tool uses."""
+        query = query.strip()[:60] if isinstance(query, str) else ""
+        if category not in SEARCH_CATEGORIES:
+            category = "auto"
+        with self.session.lock:
+            self._search_number += 1
+            search_number = self._search_number
+        if not query:
+            result = {"status": "query_required"}
+        else:
+            result = await self.references.knowledge(category=category, names=[query])
+        entries = [
+            entry for match in result.get("matches", ()) for entry in match.get("entries", ())
+        ][:SEARCH_ENTRY_LIMIT]
+        search = {
+            "query": query,
+            "category": category,
+            **{key: result[key] for key in SEARCH_RESULT_FIELDS if key in result},
+            "entries": entries,
+        }
+        if result.get("unavailable_categories"):
+            search["unavailable_categories"] = result["unavailable_categories"]
+        with self.session.lock:
+            if self._search_number != search_number:
+                return {"status": "superseded"}
+            self.search = search
+        return {"status": search.get("status", "ok"), "count": len(entries)}
+
+    async def refresh_catalogue(self) -> dict:
+        """Re-download the season index and the main tables, keeping the old copy if the site is down."""
+        catalogue = self.references.catalogue
+        if not catalogue.expire_all():
+            return {"status": "too_soon"}
+        self.catalogue_refresh = {"status": "refreshing"}
+        try:
+            async with asyncio.timeout(12):
+                season, tables, result = await catalogue.tables(REFRESH_RESOURCES)
+        except TimeoutError:
+            season, tables, result = None, {}, {"status": "unavailable"}
+        if season is None:
+            refresh = {"status": "unavailable"}
+        else:
+            missing = [resource for resource in REFRESH_RESOURCES if resource in season.urls and resource not in tables]
+            refresh = {
+                "status": "stale" if result.get("stale") or missing else "current",
+                "version": season.version,
+                "checked_at": result.get("version_checked_at"),
+            }
+        self.catalogue_refresh = refresh
+        await self.refresh_equipment()
+        return refresh
 
     async def refresh_equipment(self):
         session = self.session

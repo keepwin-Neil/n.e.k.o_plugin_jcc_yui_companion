@@ -30,6 +30,7 @@ def test_manifest_lists_panel_actions_when_the_host_falls_back_from_package_meta
         "companion_control", "set_launch_invitation", "set_companion_persona", "answer_launch_invitation",
         "set_game_chat_mode",
         "tactics_lineups", "tactics_equipment", "tactics_reaction", "tactics_ask_reaction",
+        "tactics_search", "tactics_refresh_catalogue",
     }
     assert all(callable(getattr(YuiJccCompanion, entry, None)) for entry in entries)
 

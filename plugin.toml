@@ -64,6 +64,12 @@ id = "tactics_reaction"
 [[plugin.entries]]
 id = "tactics_ask_reaction"
 
+[[plugin.entries]]
+id = "tactics_search"
+
+[[plugin.entries]]
+id = "tactics_refresh_catalogue"
+
 [plugin_runtime]
 enabled = true
 auto_start = false

@@ -25,7 +25,7 @@ from .observation import BoardObservation
 from .personas import PERSONA_PARAMETER
 from .reactions import OUTCOME_PARAMETER
 from .reference_queries import ReferenceQueries
-from .tactics import LINEUP_MODES, TacticsPanel
+from .tactics import LINEUP_MODES, SEARCH_CATEGORIES, TacticsPanel
 from .tool_registration import register_tools
 
 PANEL_ACTIONS = ("start", "look", "watch", "quiet", "stop", "new_match", "resume_match", "restore_mouse", "pass_mouse")
@@ -116,6 +116,39 @@ class YuiJccCompanion(NekoPluginBase):
         result = await self.tactics.load_equipment({"champion": champion, "form": form, "options": options})
         if result["status"] == "match_confirmation":
             return Err(SdkError("请先确认已经开了新一局，还是继续刚才那局。"))
+        return Ok(result)
+
+    @ui.action(label=tr("tactics.search", default="Search the catalogue"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_search",
+        input_schema={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "minLength": 1, "maxLength": 60},
+                "category": {"type": "string", "enum": list(SEARCH_CATEGORIES)},
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_search(self, query: str, category: str = "auto", **_):
+        if not isinstance(query, str) or not query.strip():
+            return Err(SdkError("请输入要查的弈子、羁绊、装备或强化名称。"))
+        return Ok(await self.tactics.search_catalogue(query, category))
+
+    @ui.action(label=tr("tactics.refreshCatalogue", default="Refresh catalogue"), refresh_context=True)
+    @plugin_entry(
+        id="tactics_refresh_catalogue",
+        input_schema={"type": "object", "additionalProperties": False},
+        persist=False,
+        timeout=14,
+    )
+    async def tactics_refresh_catalogue(self, **_):
+        result = await self.tactics.refresh_catalogue()
+        if result["status"] == "too_soon":
+            return Err(SdkError("刚刚刷新过官网资料，请半分钟后再试。"))
         return Ok(result)
 
     @ui.action(label=tr("tactics.report", default="Report outcome"), refresh_context=True)
